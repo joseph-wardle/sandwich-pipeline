@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 # The custom property marking what a reload imported, so the next one removes it all,
 # materials and world included, and nothing the artist made.
 IMPORTED = "skd_fx2d_imported"
+_MM_PER_LENS_UNIT = 100.0
 
 
 class ReloadError(Exception):
@@ -200,20 +201,31 @@ def _bake_shot_camera(
             shot_camera.keyframe_insert("location", frame=key)
             shot_camera.keyframe_insert("rotation_euler", frame=key)
             # Keyed on every frame so USD, not Blender, interpolates between samples.
-            data.lens = lens.GetFocalLengthAttr().Get(key)
+            data.lens = _in_metres(lens.GetFocalLengthAttr(), key) * _MM_PER_LENS_UNIT
             data.keyframe_insert("lens", frame=key)
         bpy.data.batch_remove(imported)
 
-        # Lens and aperture are in millimetres, as published; the clipping range is in
-        # the camera's centimetres.
+        start = scene.frame_start
         data.sensor_fit = "HORIZONTAL"
-        data.sensor_width = lens.GetHorizontalApertureAttr().Get(scene.frame_start)
-        data.sensor_height = lens.GetVerticalApertureAttr().Get(scene.frame_start)
-        near, far = lens.GetClippingRangeAttr().Get(scene.frame_start)
-        data.clip_start = near * layers.CAMERA_SCALE
-        data.clip_end = far * layers.CAMERA_SCALE
+        data.sensor_width = (
+            _in_metres(lens.GetHorizontalApertureAttr(), start) * _MM_PER_LENS_UNIT
+        )
+        data.sensor_height = (
+            _in_metres(lens.GetVerticalApertureAttr(), start) * _MM_PER_LENS_UNIT
+        )
+        near, far = _in_metres(lens.GetClippingRangeAttr(), start)
+        data.clip_start = near
+        data.clip_end = far
     # Keying leaves the camera on the last frame until the frame changes.
     scene.frame_set(frame)
+
+
+def _in_metres(attribute: Usd.Attribute, time: float) -> Any:
+    """The camera attribute's value in the stack's metres."""
+    value = attribute.Get(time)
+    if attribute.GetResolveInfo(time).GetNode().IsRootNode():
+        return value
+    return value * layers.CAMERA_SCALE
 
 
 def _shot_camera(scene: Scene, context_collection: Collection, name: str) -> Object:
