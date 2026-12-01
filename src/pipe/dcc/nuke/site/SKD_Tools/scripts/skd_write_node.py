@@ -36,6 +36,9 @@ LATEST_KNOB = "mov_export_path"
 NO_EXPORT = "No export yet"
 # Knobs of older nodes that this version no longer uses.
 LEGACY_KNOBS = ("add_shot_handles",)
+# Movies exported in this Nuke session. The module stays loaded until Nuke
+# quits, so Send only asks about a movie the artist didn't just export.
+_exported_this_session: set[Path] = set()
 # Dailies and edit movies are UHD 4K (3840x2160) whatever the comp's format.
 REVIEW_HEIGHT = 2160
 # The HUD was laid out on a 1080 frame; other formats scale it.
@@ -197,11 +200,13 @@ def _button(function_name):
 def export_mov(group):
     # A second export is a new delivery; it must not overwrite the first.
     write = group.node("MOV_write")
-    write["file"].setValue(next_export_path(group).as_posix())
+    path = next_export_path(group)
+    write["file"].setValue(path.as_posix())
     first_frame = int(group["export_frame_in"].value())
     last_frame = int(group["export_frame_out"].value())
     with proxy_off():
         nuke.execute(write, first_frame, last_frame, 1)
+    _exported_this_session.add(path)
     refresh_latest_export(group)
 
 
@@ -556,7 +561,9 @@ def create_new_shot_version(group):
             "Export one first."
         )
         return
-    if not nuke.ask(
+    # A movie from this session is the one the artist means to send. Anything
+    # else (an earlier session's, or another artist's) is confirmed first.
+    if video_path not in _exported_this_session and not nuke.ask(
         "This movie will be sent to ShotGrid:\n\n"
         f"{video_path}\nCreated {created(video_path)}\n\n"
         "Export first if you want to send your latest changes. Send it?"
