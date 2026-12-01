@@ -59,14 +59,9 @@ class TriesPanel(QtWidgets.QSplitter):
     ) -> None:
         super().__init__(QtCore.Qt.Vertical, parent)
         self._logs = {}
-        self._rows = QtWidgets.QTreeWidget()
-        self._rows.setHeaderLabels(headers)
-        self._rows.setRootIsDecorated(False)
-        self._rows.setUniformRowHeights(True)
-        self._rows.setAlternatingRowColors(True)
+        self._rows = widgets.table(headers)
         self._rows.setToolTip("Click a try to read its log below")
         self._rows.currentItemChanged.connect(lambda *_: self._chosen())
-        widgets.sortable(self._rows)
 
         self._heading = QtWidgets.QLabel("Click a try above to read its log.")
         self._heading.setEnabled(False)

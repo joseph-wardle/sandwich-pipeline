@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from pipe.core import tractor
 from pipe.core.farm_doctor.blades import BladeHealth
+from pipe.core.render.app import widgets
 from pipe.core.render.app.doctor import words
 from pipe.core.render.app.doctor.tries import ATTEMPT_KEY
 
@@ -82,7 +83,7 @@ def why_lost(health: BladeHealth, report: LostReport | None) -> str:
     if not count:
         return ""
     heading = (
-        f"<p><b>Why it lost {words.count(count, 'task')}:</b> exit code 223 means "
+        f"<p><b>Why it lost {widgets.count(count, 'task')}:</b> exit code 223 means "
         "Tractor's service on the machine stopped while a task was running. When the "
         "service came back, it couldn't tell whether the task had finished, so it "
         "marked it failed.</p>"
@@ -113,7 +114,7 @@ def why_lost(health: BladeHealth, report: LostReport | None) -> str:
     if len(jobs) > 1 or len(kinds) > 1:
         points.append(
             f"They were {' and '.join(sorted(k.lower() for k in kinds))} tasks from "
-            f"{words.count(len(jobs), 'job')}, so the cause is the machine, not a scene."
+            f"{widgets.count(len(jobs), 'job')}, so the cause is the machine, not a scene."
         )
     last = max(f.when for f in health.failures if f.cause == LOST)
     started = health.blade.service_started

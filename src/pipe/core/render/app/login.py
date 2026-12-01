@@ -10,11 +10,11 @@ import subprocess
 from Qt import QtCore, QtWidgets
 
 from pipe.core import tractor
+from pipe.core.render.app import widgets
 
 SECRET_TOOL = "secret-tool"
 _SERVICE = ("service", "sandwich-render-network-tractor")
 _LABEL = "Tractor login (Rancher)"
-_SETTINGS = ("SandwichKwonDo", "RenderNetwork")
 _USER_KEY = "tractor/user"
 _TIMEOUT_SECONDS = 60
 
@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 def load() -> tuple[str, str] | None:
     """The remembered (user, password), or None when there is none to use."""
-    user = str(QtCore.QSettings(*_SETTINGS).value(_USER_KEY, "") or "")
+    user = str(widgets.settings().value(_USER_KEY, "") or "")
     if not user:
         return None
     password = _secret_tool("lookup", *_SERVICE, "user", user)
@@ -39,20 +39,20 @@ def save(user: str, password: str) -> bool:
         is None
     ):
         return False
-    QtCore.QSettings(*_SETTINGS).setValue(_USER_KEY, user)
+    widgets.settings().setValue(_USER_KEY, user)
     return True
 
 
 def forget() -> None:
     """Remove the remembered login, such as one Tractor refused."""
-    settings = QtCore.QSettings(*_SETTINGS)
+    settings = widgets.settings()
     if user := str(settings.value(_USER_KEY, "") or ""):
         _secret_tool("clear", *_SERVICE, "user", user)
     settings.remove(_USER_KEY)
 
 
 def remembered_user() -> str:
-    return str(QtCore.QSettings(*_SETTINGS).value(_USER_KEY, "") or "")
+    return str(widgets.settings().value(_USER_KEY, "") or "")
 
 
 class LoginDialog(QtWidgets.QDialog):

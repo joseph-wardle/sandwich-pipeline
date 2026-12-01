@@ -13,7 +13,7 @@ from collections.abc import Callable
 from Qt import QtCore, QtWidgets
 
 from pipe.core import tractor
-from pipe.core.render.app import background, icons
+from pipe.core.render.app import background, icons, widgets
 from pipe.core.render.app.login import TractorLogin
 from pipe.core.tractor import Job, LoginRefused
 
@@ -109,7 +109,7 @@ class JobMenu(QtCore.QObject):
         priority, ok = QtWidgets.QInputDialog.getDouble(
             self._parent,
             "Change Priority",
-            f"New priority for {_count(len(jobs), 'job')} "
+            f"New priority for {widgets.count(len(jobs), 'job')} "
             f"(now {_priorities(jobs)}). Higher is started sooner.",
             max(min(jobs[0].priority, high), low),
             low,
@@ -143,7 +143,7 @@ class JobMenu(QtCore.QObject):
             listed += f"\n  …and {len(jobs) - _LISTED} more"
         unfinished = [job for job in jobs if job.done < job.total]
         warning = (
-            f"\n\n{_count(len(unfinished), 'of them is', 'of them are')} not finished: "
+            f"\n\n{widgets.count(len(unfinished), 'of them is', 'of them are')} not finished: "
             "archiving stops it, and Tractor kills any frames it is rendering."
             if unfinished
             else ""
@@ -151,7 +151,7 @@ class JobMenu(QtCore.QObject):
         answer = QtWidgets.QMessageBox.question(
             self._parent,
             "Archive Jobs",
-            f"Archive {_count(len(jobs), 'job')} from Tractor?\n\n{listed}{warning}\n\n"
+            f"Archive {widgets.count(len(jobs), 'job')} from Tractor?\n\n{listed}{warning}\n\n"
             "Archived jobs leave this list. Their frames stay on disk, and Tractor's "
             "dashboard can restore them from its archive.",
         )
@@ -168,7 +168,7 @@ class JobMenu(QtCore.QObject):
         client = self._login.client(self._parent, owners, doing)
         if client is None:
             return
-        self.message.emit(f"{doing} {_count(len(jobs), 'job')}…")
+        self.message.emit(f"{doing} {widgets.count(len(jobs), 'job')}…")
         background.run(
             lambda: act(client),
             lambda jids: self.changed.emit(said(jids)),
@@ -208,9 +208,4 @@ def _priorities(jobs: list[Job]) -> str:
 
 
 def _jobs_listed(jids: list[int]) -> str:
-    return f"{_count(len(jids), 'job')}: {', '.join(map(str, jids))}"
-
-
-def _count(n: int, one: str, many: str | None = None) -> str:
-    """'1 job', '3 jobs'; or with `many`, '1 of them is', '2 of them are'."""
-    return f"{n} {one if n == 1 else many or one + 's'}"
+    return f"{widgets.count(len(jids), 'job')}: {', '.join(map(str, jids))}"

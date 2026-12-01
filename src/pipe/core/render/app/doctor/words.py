@@ -243,7 +243,3 @@ def when(seconds: float) -> str:
     if time.strftime("%x", time.localtime(seconds)) == time.strftime("%x"):
         return clock(seconds)
     return time.strftime("%b %d %H:%M", time.localtime(seconds))
-
-
-def count(n: int, one: str, many: str | None = None) -> str:
-    return f"{n} {one if n == 1 else many or one + 's'}"

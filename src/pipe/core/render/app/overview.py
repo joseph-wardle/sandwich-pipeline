@@ -20,7 +20,6 @@ from pipe.core.render.app.job_tasks import JobTasks
 from pipe.core.render.app.login import shared_login
 from pipe.core.render.app.widgets import PERCENT_ROLE, ProgressDelegate
 
-_REFRESH_MS = 30_000
 _DATA_ROLE = QtCore.Qt.UserRole
 _COLUMNS = (
     "Job",
@@ -43,9 +42,6 @@ class OverviewPage(QtWidgets.QWidget):
     """`open_job` carries a shot's code and a job id, to show on its Farm tab."""
 
     open_job = QtCore.Signal(str, int)
-    # The Refresh button was clicked: the window refreshes its other Tractor
-    # pages too, so all agree.
-    refresh_all = QtCore.Signal()
 
     _table: QtWidgets.QTreeWidget
     _tasks: JobTasks
@@ -54,7 +50,7 @@ class OverviewPage(QtWidgets.QWidget):
     _show: dict[str, QtWidgets.QCheckBox]
     _mine: QtWidgets.QCheckBox
     _jobs: list[Job]
-    _timer: QtCore.QTimer
+    _refresher: widgets.Refresher
     _user: str
     _menu: JobMenu
     # What a right-click last did, shown once with the next refreshed list.
@@ -74,8 +70,8 @@ class OverviewPage(QtWidgets.QWidget):
         refresh = widgets.button(
             "Refresh",
             "refresh",
-            "Ask Tractor again now, on every Tractor page",
-            clicked=self._refresh_clicked,
+            "Ask Tractor again now",
+            clicked=self.refresh,
         )
 
         filters = QtWidgets.QHBoxLayout()
@@ -93,16 +89,11 @@ class OverviewPage(QtWidgets.QWidget):
         filters.addWidget(self._status)
         filters.addWidget(refresh)
 
-        self._table = QtWidgets.QTreeWidget()
-        self._table.setHeaderLabels(list(_COLUMNS))
-        self._table.setRootIsDecorated(False)
-        self._table.setUniformRowHeights(True)
-        self._table.setAlternatingRowColors(True)
+        self._table = widgets.table(list(_COLUMNS))
         self._table.setItemDelegateForColumn(_PROGRESS, ProgressDelegate(self._table))
         self._table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self._table.itemDoubleClicked.connect(self._opened)
         self._table.currentItemChanged.connect(lambda *_: self._job_chosen())
-        widgets.sortable(self._table)
         self._tasks = JobTasks(shared_login())
         # Pause, Change Priority and Archive, on a right-click.
         self._menu = JobMenu(self, shared_login())
@@ -112,14 +103,8 @@ class OverviewPage(QtWidgets.QWidget):
         self._menu.message.connect(self._status.setText)
         self._menu.changed.connect(self._acted)
         self._tasks.message.connect(self._status.setText)
-        self._tasks.changed.connect(
-            lambda: QtCore.QTimer.singleShot(2000, self.refresh)
-        )
-        # R retries the chosen job's errors anywhere on this page, as on the
-        # Farm tab.
-        retry_key = _shortcut(QtGui.QKeySequence("R"), self)
-        retry_key.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
-        retry_key.activated.connect(self._tasks.retry_errors_key)
+        # R retries the chosen job's errors, as on the Farm tab.
+        widgets.shortcut("R", self, self._tasks.retry_errors_key)
         split = QtWidgets.QSplitter(QtCore.Qt.Vertical)
         split.addWidget(self._table)
         split.addWidget(self._tasks)
@@ -144,26 +129,12 @@ class OverviewPage(QtWidgets.QWidget):
         layout.addWidget(split, 1)
         layout.addWidget(hint)
 
-        self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(_REFRESH_MS)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start()
-
-    def _refresh_clicked(self) -> None:
-        self.refresh()
-        self.refresh_all.emit()
+        self._refresher = widgets.Refresher(self, self.refresh)
+        self._tasks.changed.connect(self._refresher.soon)
 
     def refresh(self) -> None:
         self._status.setText("Asking Tractor…")
         background.run(tractor.all_jobs, self._read, self._failed)
-
-    def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802 (Qt's name)
-        super().showEvent(event)
-        self.refresh()
-
-    def _tick(self) -> None:
-        if self.isVisible():
-            self.refresh()
 
     def _read(self, jobs: list[Job]) -> None:
         self._jobs = tractor.queue_order([job for job in jobs if not job.finished])
@@ -261,7 +232,3 @@ class OverviewPage(QtWidgets.QWidget):
 def _when(job: Job) -> float:
     """When the job was sent, to sort by; unknown ones sort first."""
     return job.spooled.timestamp() if job.spooled else 0.0
-
-
-# Qt 6 moved QShortcut from QtWidgets to QtGui.
-_shortcut = getattr(QtGui, "QShortcut", None) or QtWidgets.QShortcut

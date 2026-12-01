@@ -11,7 +11,7 @@ from Qt import QtCore, QtGui, QtWidgets
 
 from pipe.core.color import DEFAULT_VIEW
 from pipe.core.render import frames
-from pipe.core.render.app import background, icons, theme
+from pipe.core.render.app import background, icons, theme, widgets
 from pipe.core.render.app.canvas import ImageCanvas
 from pipe.core.render.app.contact_sheet import THUMB_WIDTH, ContactSheet
 from pipe.core.render.app.playback import DEFAULT_FPS, Look, Player
@@ -177,10 +177,7 @@ class FrameViewer(QtWidgets.QWidget):
             ("Left", lambda: self._step(-1)),
             ("Right", lambda: self._step(1)),
         ):
-            shortcut = _shortcut(QtGui.QKeySequence(keys), self)
-            # Anywhere in the Images tab, and nowhere else in the window.
-            shortcut.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(action)
+            widgets.shortcut(keys, self, action)
         scrub = QtWidgets.QHBoxLayout()
         scrub.addWidget(self._play)
         scrub.addWidget(self._slider, 1)
@@ -606,7 +603,3 @@ def _safe_views() -> list[str]:
     except Exception:
         log.exception("Could not read the OCIO config's views")
         return [DEFAULT_VIEW]
-
-
-# Qt 6 moved QShortcut from QtWidgets to QtGui.
-_shortcut = getattr(QtGui, "QShortcut", None) or QtWidgets.QShortcut

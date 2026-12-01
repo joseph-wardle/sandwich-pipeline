@@ -53,6 +53,7 @@ from pipe.core.render.app.doctor.tries import (
     save_logs,
 )
 
+# Each read takes a log per errored task, so less often than other pages.
 _REFRESH_MS = 60_000
 _DATA_ROLE = QtCore.Qt.UserRole
 # What a refresh reads: the farm, the doctor's status and journal, the machines
@@ -84,8 +85,7 @@ _SYSTEM_TIPS = {
 }
 # Characters a log's file name shouldn't hold.
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
-# Where the window keeps its settings, and the folder logs were last saved to.
-_SETTINGS = ("SandwichKwonDo", "RenderNetwork")
+# The settings for the folder logs were last saved to, and the tries' span.
 _LOG_FOLDER_KEY = "doctor/log_folder"
 _SPAN_KEY = "doctor/tries_span"
 # How far back a machine's failed tries are listed, as the artist chooses.
@@ -102,9 +102,6 @@ class DoctorPage(QtWidgets.QWidget):
     """`open_job` carries a shot's code and a job id, to show on its Farm tab."""
 
     open_job = QtCore.Signal(str, int)
-    # The Refresh button was clicked: the window refreshes its other Tractor
-    # pages too, so all agree.
-    refresh_all = QtCore.Signal()
 
     _problems: QtWidgets.QTreeWidget
     _detail: QtWidgets.QTextBrowser
@@ -124,7 +121,7 @@ class DoctorPage(QtWidgets.QWidget):
     _open: QtWidgets.QPushButton
     _download: QtWidgets.QPushButton
     _machine_download: QtWidgets.QPushButton
-    _timer: QtCore.QTimer
+    _refresher: widgets.Refresher
     _checkup: Checkup | None
     # The machines running Windows when the farm was last read.
     _windows: set[str]
@@ -179,8 +176,8 @@ class DoctorPage(QtWidgets.QWidget):
         refresh = widgets.button(
             "Refresh",
             "refresh",
-            "Read Tractor's logs again now, and every Tractor page with them",
-            clicked=self._refresh_clicked,
+            "Read Tractor's logs again now",
+            clicked=self.refresh,
         )
 
         header = QtWidgets.QHBoxLayout()
@@ -206,15 +203,8 @@ class DoctorPage(QtWidgets.QWidget):
         layout.addLayout(status_bar)
         layout.addWidget(tabs, 1)
 
-        self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(_REFRESH_MS)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start()
+        self._refresher = widgets.Refresher(self, self.refresh, _REFRESH_MS)
         self._enable()
-
-    def _refresh_clicked(self) -> None:
-        self.refresh()
-        self.refresh_all.emit()
 
     def refresh(self) -> None:
         if self._busy:
@@ -223,15 +213,10 @@ class DoctorPage(QtWidgets.QWidget):
         self._status.setText("Reading Tractor's logs…")
         background.run(self._read_all, self._read, self._failed)
 
-    def showEvent(self, event: QtGui.QShowEvent) -> None:  # noqa: N802 (Qt's name)
-        super().showEvent(event)
-        if self._checkup is None:
-            self.refresh()
-
     # ---- building ------------------------------------------------------
 
     def _build_problems(self) -> QtWidgets.QWidget:
-        self._problems = _table(
+        self._problems = widgets.table(
             [
                 "Job",
                 "Shot",
@@ -316,7 +301,7 @@ class DoctorPage(QtWidgets.QWidget):
         return page
 
     def _build_blades(self) -> QtWidgets.QWidget:
-        self._blades = _table(
+        self._blades = widgets.table(
             [
                 "Machine",
                 "Lab",
@@ -395,7 +380,7 @@ class DoctorPage(QtWidgets.QWidget):
         return page
 
     def _build_activity(self) -> QtWidgets.QWidget:
-        self._activity = _table(
+        self._activity = widgets.table(
             ["When", "By", "Result", "Job", "Task", "Artist", "Problem", "Steered to"]
         )
         hint = QtWidgets.QLabel("Every retry, newest first.")
@@ -408,10 +393,6 @@ class DoctorPage(QtWidgets.QWidget):
         return page
 
     # ---- reading -------------------------------------------------------
-
-    def _tick(self) -> None:
-        if self.isVisible():
-            self.refresh()
 
     def _read_all(
         self,
@@ -544,7 +525,7 @@ class DoctorPage(QtWidgets.QWidget):
                 item = self._problem_row(merged, kinds[0].job.title)
                 item.setText(
                     _PROBLEM,
-                    f"{item.text(_PROBLEM)} + {words.count(len(kinds) - 1, 'more problem')}",
+                    f"{item.text(_PROBLEM)} + {widgets.count(len(kinds) - 1, 'more problem')}",
                 )
                 item.setData(0, _KINDS_ROLE, kinds)
                 for kind in kinds:
@@ -619,7 +600,7 @@ class DoctorPage(QtWidgets.QWidget):
                 item.setToolTip(
                     _RENDERING_COLUMN,
                     f"Tractor's dashboard shows {blade.running} here, but "
-                    f"{words.count(rendering, 'task')} of any job is running: it still "
+                    f"{widgets.count(rendering, 'task')} of any job is running: it still "
                     "counts commands it lost track of.",
                 )
             if self._focus_until(blade.name):
@@ -812,7 +793,7 @@ class DoctorPage(QtWidgets.QWidget):
         ]
 
     def _span_chosen(self) -> None:
-        QtCore.QSettings(*_SETTINGS).setValue(_SPAN_KEY, self._span.currentIndex())
+        widgets.settings().setValue(_SPAN_KEY, self._span.currentIndex())
         self._machine_chosen()
 
     def _set_nimby(self, health: BladeHealth, back_on: bool) -> None:
@@ -987,7 +968,7 @@ class DoctorPage(QtWidgets.QWidget):
         if client is None:
             return
         settings = Settings(acting=True)
-        self._status.setText(f"Retrying {words.count(len(plans), 'task')}…")
+        self._status.setText(f"Retrying {widgets.count(len(plans), 'task')}…")
         self._retry.setEnabled(False)
         background.run(
             lambda: self._doctor.retry(
@@ -1004,12 +985,12 @@ class DoctorPage(QtWidgets.QWidget):
     def _retried(self, entries: list[dict[str, Any]]) -> None:
         retried = sum(1 for e in entries if e.get("result") == "retried")
         failed = [e for e in entries if e.get("result") != "retried"]
-        text = f"Retried {words.count(retried, 'task')}."
+        text = f"Retried {widgets.count(retried, 'task')}."
         if failed:
             text += f" {len(failed)} not: {words.result_words(str(failed[0].get('result')))}"
         self._status.setText(text)
         self._enable()
-        QtCore.QTimer.singleShot(3000, self.refresh)
+        self._refresher.soon()
 
     def _confirm_held(self, held: list[Plan]) -> bool:
         reasons = sorted({words.why(p.diagnosis) for p in held})
@@ -1078,12 +1059,12 @@ class DoctorPage(QtWidgets.QWidget):
         wanted = list(dict.fromkeys(wanted))
         if not wanted:
             return
-        settings = QtCore.QSettings(*_SETTINGS)
+        settings = widgets.settings()
         folder = Path(str(settings.value(_LOG_FOLDER_KEY, "") or Path.home()))
         suggested = folder / f"{_UNSAFE.sub('_', name)}_{time.strftime('%Y-%m-%d')}.txt"
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
-            f"Save {words.count(len(wanted), 'Tractor log')} as",
+            f"Save {widgets.count(len(wanted), 'Tractor log')} as",
             str(suggested),
             "Text files (*.txt);;All files (*)",
         )
@@ -1091,7 +1072,7 @@ class DoctorPage(QtWidgets.QWidget):
             return
         target = Path(chosen)
         settings.setValue(_LOG_FOLDER_KEY, str(target.parent))
-        self._status.setText(f"Downloading {words.count(len(wanted), 'log')}…")
+        self._status.setText(f"Downloading {widgets.count(len(wanted), 'log')}…")
         background.run(
             lambda: save_logs(target, wanted, title),
             lambda found: self._logs_saved(target, *found),
@@ -1099,7 +1080,7 @@ class DoctorPage(QtWidgets.QWidget):
         )
 
     def _logs_saved(self, target: Path, saved: int, problems: list[str]) -> None:
-        text = f"Saved {words.count(saved, 'log')} to {target}."
+        text = f"Saved {widgets.count(saved, 'log')} to {target}."
         if problems:
             text += f" {len(problems)} couldn't be read: {problems[0]}"
         self._status.setText(text)
@@ -1146,7 +1127,7 @@ def _describe(problem: Problem) -> str:
         f"{latest.attempt.number}, on {html.escape(latest.attempt.blade)}):</p>"
         f"<pre style='white-space: pre-wrap'>{html.escape(words.evidence(d))}</pre>"
         f"<p><b>Failed this way on:</b> {html.escape(', '.join(d.same_way_blades))}</p>"
-        f"<p><b>{words.count(len(problem.plans), 'task')}:</b> {tasks}</p>"
+        f"<p><b>{widgets.count(len(problem.plans), 'task')}:</b> {tasks}</p>"
         "<p>Their failed tries are listed below, latest first: click one to read "
         "its log.</p>"
     )
@@ -1196,8 +1177,8 @@ def _machine_notes(health: BladeHealth, focus_until: float | None = None) -> lis
             counts[label] = counts.get(label, 0) + 1
         listed = ", ".join(f"{label} ×{n}" for label, n in counts.items())
         notes.append(
-            f"Failed {words.count(len(health.failures), 'task')} from "
-            f"{words.count(health.jobs, 'job')}: {listed}"
+            f"Failed {widgets.count(len(health.failures), 'task')} from "
+            f"{widgets.count(health.jobs, 'job')}: {listed}"
         )
     return notes
 
@@ -1222,7 +1203,7 @@ def _describe_machine(
     blade = health.blade
     flagged = (
         f"<p><b style='color:{_RED}'>Flagged:</b> it failed tasks from "
-        f"{words.count(health.jobs, 'job')}, so retries avoid it.</p>"
+        f"{widgets.count(health.jobs, 'job')}, so retries avoid it.</p>"
         if health.suspect
         else ""
     )
@@ -1270,7 +1251,7 @@ def _describe_machine(
         jobs.setdefault(failure.jid, []).append(failure)
     tallied = " · ".join(f"{html.escape(k)} ×{n}" for k, n in tally.items())
     hit = "".join(
-        f"<li>Job {jid} ({html.escape(found[0].owner)}): {words.count(len(found), 'task')}</li>"
+        f"<li>Job {jid} ({html.escape(found[0].owner)}): {widgets.count(len(found), 'task')}</li>"
         for jid, found in sorted(jobs.items(), key=lambda j: -len(j[1]))
     )
     logged = "".join(
@@ -1279,7 +1260,7 @@ def _describe_machine(
     )
     return head + (
         f"<p><b>Failed here in the last 12 hours</b> "
-        f"({words.count(len(health.failures), 'task')}): {tallied}</p>"
+        f"({widgets.count(len(health.failures), 'task')}): {tallied}</p>"
         f"<p><b>Jobs hit:</b></p><ul>{hit}</ul>"
         f"{why_lost(health, report)}"
         f"<p><b>From the logs:</b></p><ul>{logged}</ul>"
@@ -1290,7 +1271,7 @@ def _describe_machine(
 
 def _saved_span() -> int:
     try:
-        saved = QtCore.QSettings(*_SETTINGS).value(_SPAN_KEY, _DEFAULT_SPAN)
+        saved = widgets.settings().value(_SPAN_KEY, _DEFAULT_SPAN)
         index = int(saved)
     except (TypeError, ValueError):
         return _DEFAULT_SPAN
@@ -1324,13 +1305,3 @@ def _item_key(item: QtWidgets.QTreeWidgetItem) -> tuple[int, str]:
     """What a Problems row stands for, to find it again once refreshed: its
     job, and for a row beneath a job, how its tasks failed."""
     return item.data(0, _KEY_ROLE)
-
-
-def _table(headers: list[str]) -> QtWidgets.QTreeWidget:
-    table = QtWidgets.QTreeWidget()
-    widgets.sortable(table)
-    table.setHeaderLabels(headers)
-    table.setRootIsDecorated(False)
-    table.setUniformRowHeights(True)
-    table.setAlternatingRowColors(True)
-    return table

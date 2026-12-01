@@ -64,14 +64,9 @@ class JobTasks(QtWidgets.QWidget):
         self._login = login
         self._job, self._task_list, self._sizes = None, [], {}
 
-        self._tasks = QtWidgets.QTreeWidget()
-        self._tasks.setHeaderLabels(
+        self._tasks = widgets.table(
             ["Task", "State", "Progress", "Size", "Blade", "Exit", "Time"]
         )
-        self._tasks.setRootIsDecorated(False)
-        self._tasks.setUniformRowHeights(True)
-        self._tasks.setAlternatingRowColors(True)
-        widgets.sortable(self._tasks)
         self._tasks.setItemDelegateForColumn(_PROGRESS, ProgressDelegate(self._tasks))
         self._tasks.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self._tasks.currentItemChanged.connect(lambda *_: self._task_chosen())

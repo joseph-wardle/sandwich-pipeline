@@ -11,7 +11,7 @@ from functools import cache
 
 from Qt import QtCore, QtGui, QtSvg, QtWidgets
 
-from pipe.core.render.app import icons, theme
+from pipe.core.render.app import icons, theme, widgets
 from pipe.core.render.render_status import RenderBoard, RenderStatus
 from pipe.core.shotgrid import Shot, Status
 from pipe.core.util.paths import get_repo_root
@@ -21,7 +21,6 @@ _CODE_ROLE = QtCore.Qt.UserRole
 _STATUS_ROLE = QtCore.Qt.UserRole + 1
 _NO_TASK = "No Render task in ShotGrid"
 # Which sequences the artist left open, kept between sessions.
-_SETTINGS = ("SandwichKwonDo", "RenderNetwork")
 _EXPANDED_KEY = "shots/expanded_sequences"
 
 _ICON_SIZE = 16
@@ -89,7 +88,7 @@ class ShotList(QtWidgets.QWidget):
         self._render = dict(board.shots)
         self._choices = board.choices
         self._may_change = may_change or (lambda _code: "")
-        self._settings = QtCore.QSettings(*_SETTINGS)
+        self._settings = widgets.settings()
         self._sequences, self._shots = {}, {}
 
         self._filter = QtWidgets.QLineEdit()

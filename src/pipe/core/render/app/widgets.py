@@ -1,5 +1,6 @@
 """Small widgets Rancher's pages share: buttons with icons, page
-headings, banners, status chips, sortable tables and the Log Viewer."""
+headings, banners, status chips, sortable tables, keeping a page fresh and
+the Log Viewer."""
 
 from __future__ import annotations
 
@@ -11,6 +12,11 @@ from Qt import QtCore, QtGui, QtWidgets
 from pipe.core.render.app import icons, theme
 
 TITLE = "Rancher"
+# Where QSettings keeps the window's choices.
+_SETTINGS = ("SandwichKwonDo", "RenderNetwork")
+# How often a page on screen asks Tractor again, and how long after a change.
+_REFRESH_MS = 30_000
+_AFTER_CHANGE_MS = 2_000
 
 ICON_SIZE = QtCore.QSize(16, 16)
 # A cell's value to sort by, when its text doesn't sort right, such as a date
@@ -203,6 +209,17 @@ class SortableItem(QtWidgets.QTreeWidgetItem):
         return _sort_key(self.text(column)) < _sort_key(other.text(column))
 
 
+def table(headers: list[str]) -> QtWidgets.QTreeWidget:
+    """A flat, sortable table with striped rows."""
+    widget = QtWidgets.QTreeWidget()
+    widget.setHeaderLabels(headers)
+    widget.setRootIsDecorated(False)
+    widget.setUniformRowHeights(True)
+    widget.setAlternatingRowColors(True)
+    sortable(widget)
+    return widget
+
+
 def sortable(table: QtWidgets.QTreeWidget) -> None:
     """Let the artist sort `table` by clicking a column's header. Rows keep the
     order they were added in until then."""
@@ -234,6 +251,58 @@ _DONE = QtGui.QColor("#4f8f5a")
 
 _LOG_TITLE = "Log Viewer"
 _LOG_OPEN_HEIGHT = 220
+
+
+class Refresher(QtCore.QObject):
+    """Calls `refresh` only while `page` is on screen: as it's shown, every
+    so often, and on `now` or `soon`."""
+
+    def __init__(
+        self,
+        page: QtWidgets.QWidget,
+        refresh: Callable[[], None],
+        every_ms: int = _REFRESH_MS,
+    ) -> None:
+        super().__init__(page)
+        self._page, self._refresh = page, refresh
+        page.installEventFilter(self)
+        timer = QtCore.QTimer(self)
+        timer.setInterval(every_ms)
+        timer.timeout.connect(self.now)
+        timer.start()
+
+    def now(self) -> None:
+        if self._page.isVisible():
+            self._refresh()
+
+    def soon(self) -> None:
+        """Refresh once Tractor has caught up with a change."""
+        QtCore.QTimer.singleShot(_AFTER_CHANGE_MS, self.now)
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:  # noqa: N802 (Qt's name)
+        if event.type() == QtCore.QEvent.Show:
+            self._refresh()
+        return False
+
+
+def settings() -> QtCore.QSettings:
+    return QtCore.QSettings(*_SETTINGS)
+
+
+def shortcut(
+    keys: str, parent: QtWidgets.QWidget, action: Callable[[], object]
+) -> None:
+    """Let `keys` do `action` anywhere in `parent`, and nowhere else in the window."""
+    # Qt 6 moved QShortcut from QtWidgets to QtGui.
+    kind = getattr(QtGui, "QShortcut", None) or QtWidgets.QShortcut
+    key = kind(QtGui.QKeySequence(keys), parent)
+    key.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
+    key.activated.connect(action)
+
+
+def count(n: int, one: str, many: str | None = None) -> str:
+    """'1 job', '3 jobs'; or with `many`, '1 of them is', '2 of them are'."""
+    return f"{n} {one if n == 1 else many or one + 's'}"
 
 
 def tell(

@@ -23,7 +23,6 @@ from pipe.core.render.app.login import shared_login
 from pipe.core.render.app.size_graph import SizeGraphDialog
 
 _DATA_ROLE = QtCore.Qt.UserRole
-_REFRESH_MS = 30_000
 # The jobs table's Sent column.
 _SENT = 3
 _RED, _GREEN, _GREY, _DIM = RED, GREEN, GREY, DIM
@@ -42,9 +41,6 @@ class FarmTab(QtWidgets.QWidget):
     """`view_frames` asks the Images tab for a layer, its folder or None, and a frame or None."""
 
     view_frames = QtCore.Signal(str, object, object)
-    # The Refresh button was clicked: the window refreshes its other Tractor
-    # pages too, so all agree.
-    refresh_all = QtCore.Signal()
 
     _jobs: QtWidgets.QTreeWidget
     _tasks: JobTasks
@@ -53,7 +49,7 @@ class FarmTab(QtWidgets.QWidget):
     _forget: QtWidgets.QPushButton
     _view: QtWidgets.QPushButton
     _graph: QtWidgets.QPushButton
-    _timer: QtCore.QTimer
+    _refresher: widgets.Refresher
 
     _shot: str | None
     # What the last action did, shown once with the next refreshed list.
@@ -68,7 +64,7 @@ class FarmTab(QtWidgets.QWidget):
         self._wanted_jid: int | None = None
         self._note = ""
 
-        self._jobs = _table(
+        self._jobs = widgets.table(
             ["Job", "Title", "Owner", "Sent", "Frames", "Errors", "Status"]
         )
         self._jobs.currentItemChanged.connect(lambda *_: self._job_chosen())
@@ -76,9 +72,6 @@ class FarmTab(QtWidgets.QWidget):
         self._jobs.itemSelectionChanged.connect(self._enable)
         self._tasks = JobTasks(self._login)
         self._tasks.message.connect(self._said)
-        self._tasks.changed.connect(
-            lambda: QtCore.QTimer.singleShot(2000, self.refresh)
-        )
         self._tasks.loaded.connect(self._enable)
         self._tasks.activated.connect(self._on_view)
 
@@ -99,15 +92,12 @@ class FarmTab(QtWidgets.QWidget):
         refresh = widgets.button(
             "Refresh",
             "refresh",
-            "Ask Tractor again now, on every Tractor page",
-            clicked=self._refresh_clicked,
+            "Ask Tractor again now",
+            clicked=self.refresh,
         )
         self._status = QtWidgets.QLabel()
         self._status.setEnabled(False)
-        # Anywhere in the Farm tab, and nowhere else in the window.
-        retry_key = _shortcut(QtGui.QKeySequence("R"), self)
-        retry_key.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
-        retry_key.activated.connect(self._tasks.retry_errors_key)
+        widgets.shortcut("R", self, self._tasks.retry_errors_key)
         self._view = widgets.button(
             "View Frames",
             "eye",
@@ -141,10 +131,8 @@ class FarmTab(QtWidgets.QWidget):
         layout.addLayout(top)
         layout.addWidget(split, 1)
 
-        self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(_REFRESH_MS)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start()
+        self._refresher = widgets.Refresher(self, self.refresh)
+        self._tasks.changed.connect(self._refresher.soon)
         self._enable()
         self._show_login()
 
@@ -162,11 +150,7 @@ class FarmTab(QtWidgets.QWidget):
         self._shot = shot_code
         self._jobs.clear()
         self._tasks.show_job(None)
-        self.refresh()
-
-    def _refresh_clicked(self) -> None:
-        self.refresh()
-        self.refresh_all.emit()
+        self._refresher.now()
 
     def refresh(self) -> None:
         if self._shot is None:
@@ -180,11 +164,6 @@ class FarmTab(QtWidgets.QWidget):
         )
 
     # ---- jobs ----------------------------------------------------------
-
-    def _tick(self) -> None:
-        # Only while someone can see it.
-        if self.isVisible():
-            self.refresh()
 
     def _jobs_read(self, shot: str, jobs: list[Job]) -> None:
         if shot != self._shot:
@@ -321,20 +300,6 @@ class FarmTab(QtWidgets.QWidget):
         self._status.setText(
             str(exc) if isinstance(exc, FarmError) else f"Tractor: {exc}"
         )
-
-
-# Qt 6 moved QShortcut from QtWidgets to QtGui.
-_shortcut = getattr(QtGui, "QShortcut", None) or QtWidgets.QShortcut
-
-
-def _table(headers: list[str]) -> QtWidgets.QTreeWidget:
-    table = QtWidgets.QTreeWidget()
-    table.setHeaderLabels(headers)
-    table.setRootIsDecorated(False)
-    table.setUniformRowHeights(True)
-    table.setAlternatingRowColors(True)
-    widgets.sortable(table)
-    return table
 
 
 def _color_row(item: QtWidgets.QTreeWidgetItem, text: str, fill: str | None) -> None:
