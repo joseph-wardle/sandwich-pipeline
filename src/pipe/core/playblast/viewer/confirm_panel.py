@@ -13,6 +13,7 @@ from Qt.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -42,6 +43,7 @@ from pipe.core.playblast.confirm import (
     failure_summary,
 )
 from pipe.core.playblast.errors import artist_reason
+from pipe.core.playblast.naming import basename_preview, clean_label, labeled_prefix
 from pipe.core.playblast.viewer import style
 from pipe.core.playblast.viewer.playlists import ReviewPlaylists
 from pipe.core.playblast.viewer.settings import (
@@ -527,6 +529,8 @@ class ConfirmPanel(QWidget):
     _elapsed_timer: QTimer
     _rows: list[_Row]
     _blocked: list[str]
+    _label_field: QLineEdit
+    _name_preview: QLabel
     _error_label: QLabel
     _confirm_button: QPushButton
 
@@ -565,6 +569,7 @@ class ConfirmPanel(QWidget):
 
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
+        column.addLayout(self._build_name())
         column.addWidget(destinations)
         column.addStretch(1)
         column.addWidget(self._error_label)
@@ -574,6 +579,45 @@ class ConfirmPanel(QWidget):
         for row in self._rows:
             row.toggled.connect(self._on_row_toggled)
         self._refresh_confirm_button()
+
+    def _build_name(self) -> QGridLayout:
+        self._label_field = QLineEdit()
+        self._label_field.setToolTip(
+            "Optional. Added to the file and ShotGrid Version names, "
+            "which keep their date and version."
+        )
+        self._label_field.textEdited.connect(self._on_label_edited)
+        self._name_preview = QLabel()
+        self._name_preview.setTextFormat(Qt.TextFormat.PlainText)
+        self._name_preview.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self._show_name_preview()
+
+        layout = QGridLayout()
+        layout.setVerticalSpacing(style.GAP)
+        layout.addWidget(QLabel("Name"), 0, 0)
+        layout.addWidget(self._label_field, 0, 1)
+        layout.addWidget(self._name_preview, 1, 1)
+        layout.setColumnStretch(1, 1)
+        return layout
+
+    def _on_label_edited(self, text: str) -> None:
+        cleaned = clean_label(text)
+        if cleaned != text:
+            # Refused characters are dropped where they were typed, so the
+            # cursor stays where the artist left it.
+            cursor = self._label_field.cursorPosition() - (len(text) - len(cleaned))
+            self._label_field.setText(cleaned)
+            self._label_field.setCursorPosition(max(cursor, 0))
+        self._show_name_preview()
+
+    def _show_name_preview(self) -> None:
+        if self._basename is not None:
+            self._name_preview.setText(self._basename)
+            return
+        prefix = labeled_prefix(self._clip.output_prefix, self._label_field.text())
+        self._name_preview.setText(basename_preview(prefix))
 
     # ------------------------------------------------------------------
     # State the window reads
@@ -642,6 +686,7 @@ class ConfirmPanel(QWidget):
                 chosen,
                 folders,
                 basename=self._basename,
+                label=self._label_field.text(),
                 on_step=on_step,
                 on_outcome=on_outcome,
             )
@@ -678,6 +723,7 @@ class ConfirmPanel(QWidget):
         self._job = None
         self._elapsed_timer.stop()
         self._basename = result.basename
+        self._show_name_preview()
         for outcome in result.outcomes:
             self._show_outcome(outcome)
         self._report(failure_summary(result))
@@ -718,6 +764,8 @@ class ConfirmPanel(QWidget):
         self.state_changed.emit()
 
     def _refresh_confirm_button(self) -> None:
+        # Every destination shares one name, so it is fixed once Confirm picks it.
+        self._label_field.setEnabled(not self._running and self._basename is None)
         rows = self._rows_to_run()
         if self._running:
             self._set_confirm_button(

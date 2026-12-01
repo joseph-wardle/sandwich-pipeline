@@ -22,6 +22,7 @@ from pipe.core.playblast.encoding import build_image_input_chain, encode_movie
 from pipe.core.playblast.errors import artist_reason
 from pipe.core.playblast.naming import (
     existing_filenames,
+    labeled_prefix,
     next_delivery_name,
     next_versioned_basename,
 )
@@ -93,10 +94,12 @@ def confirm_clip(
     folders: tuple[Path, ...],
     *,
     basename: str | None = None,
+    label: str = "",
     on_step: StepReporter | None = None,
     on_outcome: OutcomeReporter | None = None,
 ) -> ConfirmResult:
-    """Deliver one clip to every checked destination."""
+    """Deliver one clip to every checked destination. `label`, the artist's
+    name for this preview, is ignored once `basename` is set."""
 
     def report(destination: Destination, step: str) -> None:
         # Logged too, so a Confirm that never finishes leaves its last step behind.
@@ -112,11 +115,12 @@ def confirm_clip(
             on_outcome(outcome)
 
     if basename is None:
+        prefix = labeled_prefix(clip.output_prefix, label)
         basename = next_versioned_basename(
-            clip.output_prefix,
+            prefix,
             [
                 *existing_filenames(folders),
-                *_shotgrid_version_codes(clip.output_prefix, chosen),
+                *_shotgrid_version_codes(prefix, chosen),
             ],
         )
 
