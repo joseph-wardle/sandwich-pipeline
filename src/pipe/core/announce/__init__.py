@@ -1,18 +1,21 @@
-"""Announcements: tell downstream a publish published."""
+"""Announcements: tell the people downstream that a publish published.
+
+Each person downstream gets a ShotGrid Note, which Jean Paul turns into a Discord
+DM. The Discord channel post only announces, pinging no one but PINGS_ROLES.
+"""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
-from env import discord_publish_webhook, discord_role_ids
-
+from env import discord_publish_webhooks, discord_role_ids
 from pipe.core.shotgrid import Asset, Shot, ShotGrid, User
 from pipe.core.util.text import and_list as _and
 from pipe.core.util.users import resolve_artist_display_name
 
 from .discord import post_message
-from .shotgrid import send_note
+from .shotgrid import find_assignees, send_note
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +32,10 @@ DOWNSTREAM: dict[str, list[str]] = {
     # ShotGrid has no comp Step to tell.
     "lighting": [],
 }
+
+# Every animator uses a rig, not only the Anim Test assignees on its Asset, so a
+# rig post pings the downstream Steps' roles instead of people.
+PINGS_ROLES = {"rig"}
 
 
 def announce_publish(
@@ -64,47 +71,62 @@ def announce_publish(
         sentence += f" to `{path}`"
     if detail:
         sentence += f" ({detail})"
+    assignees: dict[str, list[User]] | None = None
+    if shotgrid:
+        try:
+            assignees = find_assignees(conn, deliverable, steps)
+        except Exception:
+            log.exception("Could not look up who is assigned downstream")
     results: list[str] = []
     if discord:
-        results.append(_announce_on_discord(sentence, steps))
+        results.append(_announce_on_discord(department, sentence, steps))
     if shotgrid:
         results.append(
             _announce_on_shotgrid(
-                conn,
-                deliverable,
-                steps,
-                subject,
-                f"{sentence}\n{path}",
-                resolved_artist,
+                conn, deliverable, steps, assignees, subject, f"{sentence}\n{path}"
             )
         )
     return results
 
 
-def _announce_on_discord(sentence: str, steps: list[str]) -> str:
-    if discord_publish_webhook is None:
-        log.debug("Discord announcements are not configured in env.py")
-        return "Discord: not configured, nothing posted."
-    tagged = [step for step in steps if step in discord_role_ids]
-    try:
-        post_message(
-            discord_publish_webhook,
-            sentence,
-            [discord_role_ids[step] for step in tagged],
+def _announce_on_discord(department: str, sentence: str, steps: list[str]) -> str:
+    webhook = discord_publish_webhooks.get(department)
+    if webhook is None:
+        log.debug("env.py has no Discord webhook for %s publishes", department)
+        return (
+            f"Discord: no channel is set up for {department} publishes, nothing posted."
         )
+    if department in PINGS_ROLES:
+        tagged = [step for step in steps if step in discord_role_ids]
+        line = (
+            f"Discord: told {_and(tagged)}."
+            if tagged
+            else "Discord: posted, tagging no one."
+        )
+        if untagged := [step for step in steps if step not in tagged]:
+            line += f" No Discord role is configured for {_and(untagged)}."
+        roles = [discord_role_ids[step] for step in tagged]
+        return _post(webhook, sentence, steps, line, role_ids=roles)
+    return _post(webhook, sentence, steps, "Discord: posted.", role_ids=[])
+
+
+def _post(
+    webhook: str,
+    text: str,
+    steps: list[str],
+    line: str,
+    *,
+    role_ids: list[str],
+) -> str:
+    """Post `text`, and return `line`, or why nothing was posted."""
+    try:
+        post_message(webhook, text, role_ids=role_ids)
     except Exception as exc:
         log.exception("Discord announcement failed")
         return (
             f"Discord: could not post ({exc}). "
             f"Tell {_and(steps)} yourself, and check the console."
         )
-    line = (
-        f"Discord: told {_and(tagged)}."
-        if tagged
-        else "Discord: posted, tagging no one."
-    )
-    if untagged := [step for step in steps if step not in tagged]:
-        line += f" No Discord role is configured for {_and(untagged)}."
     return line
 
 
@@ -112,18 +134,22 @@ def _announce_on_shotgrid(
     conn: ShotGrid,
     deliverable: Shot | Asset,
     steps: list[str],
+    assignees: dict[str, list[User]] | None,
     subject: str,
     body: str,
-    artist: str,
 ) -> str:
+    if assignees is None:
+        return (
+            "ShotGrid: couldn't look up who is assigned, so no note was written. "
+            f"Tell {_and(steps)} yourself, and check the console."
+        )
     try:
-        assignees = send_note(
+        send_note(
             conn,
             deliverable=deliverable,
-            steps=steps,
+            to=_everyone(assignees),
             subject=subject,
             body=body,
-            author_name=artist,
         )
     except Exception as exc:
         log.exception("ShotGrid announcement failed")
@@ -141,6 +167,13 @@ def _announce_on_shotgrid(
             "so nobody was told for it."
         )
     return line
+
+
+def _everyone(assignees: dict[str, list[User]]) -> list[User]:
+    """Each assignee once, though they may work on several of the Steps."""
+    return list(
+        {user.id: user for users in assignees.values() for user in users}.values()
+    )
 
 
 def _name(user: User) -> str:

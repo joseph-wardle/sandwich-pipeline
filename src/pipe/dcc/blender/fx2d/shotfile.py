@@ -5,14 +5,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import bpy
-from bpy.types import Camera, Context, Event, Operator
+from bpy.types import Camera, Context, Event, Operator, Window
 from pxr import Usd
 
 from env_sg import DB_Config
-from pipe.core.shot import shot_root_path
+from pipe.core.shot import current_layer_path, shot_root_path
 from pipe.core.shotgrid import ShotGrid, is_previs_shot_code
-from pipe.dcc.blender.fx2d import backdrop
-from pipe.dcc.blender.fx2d import util
+from pipe.dcc.blender.fx2d import backdrop, layers, util
+from pipe.dcc.blender.fx2d.reload import ReloadError, reload
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import OperatorReturnItems
@@ -36,43 +36,67 @@ def _shot_items(self: Operator, context: Context | None) -> list[tuple[str, str,
     return _SHOT_ITEMS
 
 
-def _create(camera_usd: Path, path: Path) -> None:
+def _create(shot_root: Path, path: Path) -> None:
+    """Raises ReloadError, leaving an unsaved empty file, when a layer can't be read."""
     bpy.ops.wm.read_homefile(use_empty=True)
     scene = bpy.context.scene
     view_layer = bpy.context.view_layer
     assert scene is not None and view_layer is not None
 
-    context_collection = util.child_collection(scene.collection, util.CONTEXT)
+    # Made first so it sits above the layers in the outliner.
+    util.child_collection(scene.collection, util.CONTEXT)
     layer = util.child_collection(scene.collection, util.DEFAULT_LAYER)
     layer_collections = view_layer.layer_collection.children
-    # Imported objects land in the active collection.
-    view_layer.active_layer_collection = layer_collections[util.CONTEXT]
     # Loading a file from inside an operator leaves the context with no window,
     # and the importer refuses to run without one.
     window = bpy.context.window_manager.windows[0]  # type: ignore
     with bpy.context.temp_override(window=window):
-        bpy.ops.wm.usd_import(filepath=str(camera_usd))
-    scene.camera = next(
-        obj for obj in context_collection.objects if obj.type == "CAMERA"
-    )
+        reload(scene, view_layer, shot_root, layers.scene_layers(scene))
     # A new scene sits on frame 1, outside the shot, where a backdrop has no frame.
     scene.frame_current = scene.frame_start
-    # The importer sets the frame range from the camera file but not the fps.
+    # Reload sets the frame range from the camera layer but not the fps.
+    camera_usd = current_layer_path(shot_root, layers.CAMERA)
     scene.render.fps = round(Usd.Stage.Open(str(camera_usd)).GetTimeCodesPerSecond())
     util.apply_render_settings(scene, view_layer)
 
     # Anything drawn outside a layer collection would render into every layer.
     view_layer.active_layer_collection = layer_collections[layer.name]
+    _add_drawing(window)
 
-    # The backdrop only shows when looking through the shot camera.
+    # The backdrop only shows through the shot camera; onion skins are off by default.
     for area in window.screen.areas:
         if area.type == "VIEW_3D":
-            area.spaces.active.region_3d.view_perspective = "CAMERA"  # type: ignore
+            space = area.spaces.active
+            space.region_3d.view_perspective = "CAMERA"  # type: ignore
+            space.overlay.use_gpencil_onion_skin = True  # type: ignore
+    _frame_timeline(window)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     # Save As rewrites file paths relative to the .blend by default, which turns
     # production paths into `../` chains that break if the file moves.
     bpy.ops.wm.save_as_mainfile(filepath=str(path), relative_remap=False)
+
+
+def _add_drawing(window: Window) -> None:
+    """A blank Grease Pencil object keyed on the current frame, in Draw mode."""
+    with bpy.context.temp_override(window=window):
+        bpy.ops.object.grease_pencil_add(type="EMPTY")
+        drawing = bpy.context.object
+        assert drawing is not None
+        # Lit strokes change colour with the shot's lights, and In Front draws them
+        # over the holdout.
+        drawing.use_grease_pencil_lights = False
+        drawing.show_in_front = False
+        bpy.ops.object.mode_set(mode="PAINT_GREASE_PENCIL")
+
+
+def _frame_timeline(window: Window) -> None:
+    # Frame All would frame the drawing's one key, not the shot.
+    for area in window.screen.areas:
+        if area.ui_type == "TIMELINE":
+            region = next(r for r in area.regions if r.type == "WINDOW")
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.anim.scene_range_frame()
 
 
 class SKD_OT_fx2d_open_shot(Operator):
@@ -106,7 +130,7 @@ class SKD_OT_fx2d_open_shot(Operator):
             bpy.ops.wm.open_mainfile(filepath=str(path))
             return {"FINISHED"}
 
-        camera_usd = util.camera_usd(shot_root)
+        camera_usd = current_layer_path(shot_root, layers.CAMERA)
         if not camera_usd.exists():
             self.report(
                 {"ERROR"},
@@ -114,7 +138,11 @@ class SKD_OT_fx2d_open_shot(Operator):
                 f"published camera at {camera_usd}. Ask layout to publish the camera.",
             )
             return {"CANCELLED"}
-        _create(camera_usd, path)
+        try:
+            _create(shot_root, path)
+        except ReloadError as error:
+            self.report({"ERROR"}, f"Could not create the fx2d file because {error}")
+            return {"CANCELLED"}
         util.link_cache_dirs(shot_root)
         created = f"Created the fx2d file for {self.shot_code}."
 

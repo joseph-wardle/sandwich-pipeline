@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Generator
 
 import nuke
+
 from env_sg import DB_Config
 from pipe.core.playblast import ShotEntity
 from pipe.core.playblast.naming import edit_shot_directory, next_delivery_name
@@ -15,7 +16,7 @@ from pipe.core.playblast.review import (
     upload_playblast_version,
 )
 from pipe.core.shotgrid import Playlist, ShotGrid, ShotGridError, Task, User
-from pipe.core.util.users import resolve_artist_display_name
+from pipe.core.util.users import current_shotgrid_id, resolve_artist_display_name
 
 # Tail frames on each side of the cut, always included in the default range.
 TAILS = 5
@@ -492,9 +493,12 @@ def getDepartment(group) -> str:
 
 
 def current_user() -> User | None:
-    """The artist running Nuke, or None if ShotGrid doesn't know them."""
+    """The artist running Nuke, or None if people.json or ShotGrid lacks them."""
+    user_id = current_shotgrid_id()
+    if user_id is None:
+        return None
     try:
-        return ShotGrid.connect(DB_Config).get_user(name=resolve_artist_display_name())
+        return ShotGrid.connect(DB_Config).get_user(id=user_id)
     except ShotGridError:
         return None
 
@@ -600,7 +604,7 @@ def create_new_shot_version(group):
             # The delivery's name, so the Version and the edit file match.
             version_name=video_path.stem,
             description=group["shotgrid_description"].value() or None,
-            artist_display_name=resolve_artist_display_name() or None,
+            artist_id=current_shotgrid_id(),
             review_playlist_id=playlist.id if playlist else None,
             disk_path=video_path,
             task=task,

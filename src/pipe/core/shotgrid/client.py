@@ -23,6 +23,7 @@ import logging
 import os
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +43,7 @@ from pipe.core.shotgrid.entities import (
     Sequence,
     Set,
     Shot,
+    Status,
     Task,
     User,
     Version,
@@ -173,6 +175,7 @@ _SG_NOTE_CONTENT = "content"
 _SG_NOTE_LINKS = "note_links"
 _SG_NOTE_TO = "addressings_to"
 _SG_NOTE_AUTHOR = "user"
+_SG_NOTE_TYPE = "sg_note_type"
 
 # The `sg_asset_type` of an Asset row that is a set.
 SET_ASSET_TYPE = "Set"
@@ -228,8 +231,9 @@ class ShotGrid:
     """ShotGrid client
 
     Obtain an instance with `connect` — the class caches one connection
-    per `SG_Config` so the same process never opens two sockets to the
-    same project. Direct `__init__` usage is possible but bypasses the cache.
+    per `SG_Config` and thread, so cached reads, and the cache clearing done
+    by write verbs, are per thread too. Direct `__init__` usage is possible
+    but bypasses the cache.
 
     Every read method returns a fully-typed entity from
     `pipe.core.shotgrid.entities` or raises a subclass of
@@ -240,7 +244,8 @@ class ShotGrid:
     _sg: shotgun_api3.Shotgun
     _project_id: int
 
-    _conn_instances: dict[SG_Config, ShotGrid] = {}
+    # One per thread since a `shotgun_api3.Shotgun` is not thread-safe
+    _per_thread = threading.local()
 
     # Backoff *between* failed `upload_movie` attempts.  Three attempts total:
     # initial, then sleep 2s, retry, sleep 4s, retry.
@@ -250,16 +255,18 @@ class ShotGrid:
 
     @classmethod
     def connect(cls, config: SG_Config) -> ShotGrid:
-        """Return the cached ShotGrid connection for `config` or open one.
-
-        Two calls with an equal `SG_Config` return the same instance.
-        """
-        existing = cls._conn_instances.get(config)
+        """Return this thread's cached ShotGrid connection for `config` or open one."""
+        instances: dict[SG_Config, ShotGrid] | None = getattr(
+            cls._per_thread, "instances", None
+        )
+        if instances is None:
+            instances = cls._per_thread.instances = {}
+        existing = instances.get(config)
         if existing is not None:
             return existing
         log.debug(f"Opening new ShotGrid connection for project {config.project_id}")
         instance = cls(config)
-        cls._conn_instances[config] = instance
+        instances[config] = instance
         return instance
 
     def __init__(self, config: SG_Config) -> None:
@@ -455,6 +462,38 @@ class ShotGrid:
         )
         return self._many(rows, Shot)
 
+    @ttl_cache(seconds=300)
+    def find_statuses(self, *, entity_type: str) -> list[Status]:
+        """The statuses `entity_type`'s status field may hold, in menu order."""
+        codes = _read_or_raise(
+            lambda: self._sg.schema_field_read(entity_type, "sg_status_list"),
+            entity_type=entity_type,
+            selector="field",
+            value="sg_status_list",
+        )["sg_status_list"]["properties"]["valid_values"]["value"]
+        rows = _read_or_raise(
+            lambda: self._sg.find(
+                "Status",
+                [("code", "in", codes)],
+                ["code", "name", "bg_color", "icon.Icon.image_map_key"],
+            ),
+            entity_type="Status",
+            selector="codes",
+            value=codes,
+        )
+        by_code = {row["code"]: row for row in rows}
+        return [
+            Status(
+                code=code,
+                name=by_code[code].get("name") or code,
+                color=_rgb(by_code[code].get("bg_color")),
+                icon=by_code[code].get("icon.Icon.image_map_key"),
+            )
+            if code in by_code
+            else Status(code=code, name=code, color=None, icon=None)
+            for code in codes
+        ]
+
     # ---- reads: sequences --------------------------------------------------
 
     def get_sequence(
@@ -630,6 +669,7 @@ class ShotGrid:
         shot: Shot | None = None,
         asset: Asset | None = None,
         user: User | None = None,
+        step: str | None = None,
     ) -> list[Task]:
         """Return tasks matching the given filters.
 
@@ -637,6 +677,7 @@ class ShotGrid:
             shot: Restrict to tasks on this shot.
             asset: Restrict to tasks on this asset.
             user: Restrict to tasks assigned to this user.
+            step: Restrict to tasks of this pipeline step, such as "Render".
         """
         filters: list[Any] = [self._project_filter()]
         if shot is not None:
@@ -645,6 +686,8 @@ class ShotGrid:
             filters.append(("entity", "is", _entity_ref("Asset", asset)))
         if user is not None:
             filters.append(("task_assignees", "in", [_entity_ref("HumanUser", user)]))
+        if step is not None:
+            filters.append(("step.Step.code", "is", step))
         rows = _read_or_raise(
             lambda: self._sg.find("Task", filters, list(_SG_FIELDS_TASK)),
             entity_type="Task",
@@ -1053,8 +1096,11 @@ class ShotGrid:
         links: list[Shot | Asset],
         to: list[User],
         author: User | None = None,
+        note_type: str | None = None,
     ) -> None:
         """Write a Note addressed to `to`, shown on every entity in `links`.
+
+        `note_type` must be one of the Note Type field's list values.
 
         Raises:
             ShotGridWriteError: ShotGrid rejected the create.
@@ -1071,6 +1117,8 @@ class ShotGrid:
         }
         if author is not None:
             payload[_SG_NOTE_AUTHOR] = _entity_ref("HumanUser", author)
+        if note_type is not None:
+            payload[_SG_NOTE_TYPE] = note_type
         _write_or_raise(
             lambda: self._sg.create("Note", payload, ["id"]),
             entity_type="Note",
@@ -1136,6 +1184,21 @@ class ShotGrid:
         )
         invalidate(self)
         return self.reload(shot)
+
+    def set_task_status(self, task: Task, status: str) -> None:
+        """Set `task`'s status to the status code `status`, such as "hold".
+
+        Raises:
+            ShotGridWriteError: ShotGrid rejected the update, such as for a
+                status its tasks don't allow.
+        """
+        _write_or_raise(
+            lambda: self._sg.update("Task", task.id, {"sg_status_list": status}),
+            entity_type="Task",
+            entity_id=task.id,
+            field="sg_status_list",
+        )
+        invalidate(self)
 
     # ---- versions ----------------------------------------------------------
 
@@ -1560,6 +1623,15 @@ def _entity_ref(sg_type: str, entity: SGEntity | None) -> dict[str, Any] | None:
     if entity is None:
         return None
     return {"type": sg_type, "id": entity.id}
+
+
+def _rgb(text: str | None) -> tuple[int, int, int] | None:
+    """ShotGrid's "r,g,b" colour, or None for none or one it can't read."""
+    try:
+        red, green, blue = (int(part) for part in (text or "").split(","))
+    except ValueError:
+        return None
+    return red, green, blue
 
 
 def _read_or_raise(
