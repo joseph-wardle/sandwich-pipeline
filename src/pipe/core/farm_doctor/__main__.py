@@ -31,7 +31,6 @@ from pipe.core import tractor
 from pipe.core.farm_doctor import cron, login, policy, records
 from pipe.core.farm_doctor.blades import History
 from pipe.core.farm_doctor.checkup import Checkup, Doctor, Settings, group
-from pipe.core.farm_doctor.login import Connection
 from pipe.core.farm_doctor.policy import Action
 from pipe.core.farm_doctor.records import Paths
 from pipe.core.tractor import FarmError, LoginRefused
@@ -170,7 +169,8 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _schedule(paths: Paths, args: argparse.Namespace) -> None:
-    if args.act and not (paths.session.exists() or paths.password.exists()):
+    session = tractor.session_file(getpass.getuser())
+    if args.act and not (session.exists() or paths.password.exists()):
         sys.exit(
             "The doctor has no Tractor login to retry with. Run "
             "`python -m pipe.core.farm_doctor login` first."
@@ -217,14 +217,7 @@ def _run(
         doctor = Doctor(
             History(paths.history, write=True), paths=paths, all_jobs=all_jobs
         )
-        connection: Connection | None = None
-
-        def connect() -> Connection:
-            nonlocal connection
-            if connection is None:
-                connection = login.connect(paths)
-            return connection
-
+        client = login.client(paths)
         started = time.time()
         stop = _stop_on_signal()
         log.info(
@@ -238,7 +231,7 @@ def _run(
             status = _status_base(settings, started) | {"all_jobs": all_jobs}
             try:
                 checkup = doctor.check()
-                entries = doctor.treat(checkup, settings, connect, paths)
+                entries = doctor.treat(checkup, settings, client, paths)
                 status |= _round_status(checkup, settings, entries)
                 for entry in entries:
                     log.info(
@@ -264,15 +257,19 @@ def _login(paths: Paths, user: str) -> None:
     if not password:
         sys.exit("No password given, so nothing was saved.")
     login.save_password(paths, password)
-    login.forget_session(paths)
+    tractor.forget_session(user)
+    client = login.client(paths, user)
     try:
-        connection = login.connect(paths, user)
+        client.open()
     except LoginRefused:
         # Don't keep a password Tractor refused, as a mistyped one may be.
         paths.password.unlink(missing_ok=True)
         raise
-    print(f"Logged in as {user} with the {connection.how}.")
-    print(f"The password is in {paths.password} and the session in {paths.session},")
+    print(f"Logged in as {user} with the {client.how}.")
+    print(
+        f"The password is in {paths.password} and the session in "
+        f"{tractor.session_file(user)},"
+    )
     print(
         "both readable only by you. The doctor uses the session until Tractor ends it."
     )
@@ -283,7 +280,7 @@ def _unsteer(paths: Paths, jid: int, tids: set[int]) -> None:
     job = next((j for j in tractor.all_jobs() if j.jid == jid), None)
     if job is None:
         sys.exit(f"Tractor has no job {jid}, or it is archived.")
-    connection = login.connect(paths)
+    client = login.client(paths)
     changed = 0
     for task in tractor.tasks(job):
         if tids and task.tid not in tids:
@@ -292,7 +289,7 @@ def _unsteer(paths: Paths, jid: int, tids: set[int]) -> None:
             original = policy.unsteered(command.service)
             if original == command.service:
                 continue
-            connection.set_service(job.jid, command.cid, original)
+            client.set_service(job.jid, command.cid, original)
             records.write_journal(
                 paths,
                 {

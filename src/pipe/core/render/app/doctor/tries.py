@@ -26,8 +26,6 @@ _CACHE_SECONDS = 60.0
 _TRY_SHADE = QtGui.QColor(61, 121, 214, 45)
 _ERROR_SHADE = QtGui.QColor(110, 40, 40)
 _ERROR_LINE = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
-# Every try starts with a header like "====[... /J18230/T71/C68.3/... on yoshi ]====".
-_TRY_HEADER = re.compile(r"^====\[\S+ \S+ /J\d+/T\d+/C\d+\.\d+/", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -184,7 +182,7 @@ def _try_span(text: str, key: str) -> tuple[int, int]:
     if start < 0:
         return -1, -1
     start = text.rfind("\n", 0, start) + 1
-    after = _TRY_HEADER.search(text, start + 1)
+    after = tractor.ATTEMPT_HEADER.search(text, start + 1)
     return start, after.start() if after else len(text)
 
 

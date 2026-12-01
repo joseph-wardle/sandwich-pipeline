@@ -13,19 +13,16 @@ import logging
 import socket
 import time
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pipe.core import tractor
-from pipe.core.farm_doctor import attempts, blades, policy, records
-from pipe.core.farm_doctor.attempts import Attempt
+from pipe.core.farm_doctor import blades, policy, records
 from pipe.core.farm_doctor.blades import BladeHealth, History
 from pipe.core.farm_doctor.diagnose import Diagnosis, diagnose
-from pipe.core.farm_doctor.login import Connection
 from pipe.core.farm_doctor.policy import Action, Plan
 from pipe.core.farm_doctor.records import Paths
-from pipe.core.tractor import ERROR, FarmError, Job, Task
+from pipe.core.tractor import ERROR, Attempt, Client, FarmError, Job, Task
 
 log = logging.getLogger(__name__)
 
@@ -211,12 +208,12 @@ class Doctor:
         self,
         checkup: Checkup,
         settings: Settings,
-        connection: Callable[[], Connection] | None,
+        client: Client | None,
         paths: Paths,
     ) -> list[dict[str, Any]]:
         """Retry what the checkup's plans say to, and note each in the journal.
 
-        `connection` logs in when first needed; without it, or while not
+        `client` logs in when first needed; without it, or while not
         acting, nothing is changed and the journal notes what would be.
         Returns the journal's new entries.
         """
@@ -232,9 +229,9 @@ class Doctor:
         entries: list[dict[str, Any]] = []
         pins: list[dict[str, Any]] = []
         if settings.steer:
-            entries, pins = self._free_pins(checkup, settings, connection, paths)
+            entries, pins = self._free_pins(checkup, settings, client, paths)
             due = self._pin(due, checkup, settings, pins)
-        entries += self.retry(due, settings, connection, paths, checkup.when)
+        entries += self.retry(due, settings, client, paths, checkup.when)
         if settings.steer and settings.acting:
             pins += [
                 {
@@ -300,7 +297,7 @@ class Doctor:
         self,
         checkup: Checkup,
         settings: Settings,
-        connection: Callable[[], Connection] | None,
+        client: Client | None,
         paths: Paths,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Free the tasks sent to machines in hyperfocus that haven't started
@@ -349,14 +346,13 @@ class Doctor:
                     {"cid": c, "before": b, "after": a} for c, b, a in changes
                 ],
             }
-            if not settings.acting or connection is None:
+            if not settings.acting or client is None:
                 entry["result"] = "would free it (watching only)"
                 kept.append(pin)
             else:
                 try:
-                    logged_in = connection()
                     for cid, _before, after in changes:
-                        logged_in.set_service(int(pin["jid"]), cid, after)
+                        client.set_service(int(pin["jid"]), cid, after)
                     entry["result"] = "freed"
                 except FarmError as exc:
                     entry["result"] = f"failed: {exc}"
@@ -369,7 +365,7 @@ class Doctor:
         self,
         plans: list[Plan],
         settings: Settings,
-        connection: Callable[[], Connection] | None,
+        client: Client | None,
         paths: Paths,
         now: float | None = None,
         by: str = "doctor",
@@ -377,17 +373,18 @@ class Doctor:
         """Retry each plan's task, steered as its plan says, whatever its
         action, and note each in the journal as done `by` someone.
 
-        `connection` logs in once, when first needed; without it, or while not
+        `client` logs in once, when first needed; without it, or while not
         acting, nothing is changed and the journal notes what would be.
         Returns the journal's new entries.
         """
         now = time.time() if now is None else now
-        logged_in: Connection | None = None
+        logged_in: Client | None = None
         not_acting = "watching only"
-        if plans and settings.acting and connection is not None:
+        if plans and settings.acting and client is not None:
             try:
-                logged_in = connection()
-                self.login = f"logged in with the {logged_in.how}"
+                client.open()
+                logged_in = client
+                self.login = f"logged in with the {client.how}"
             except FarmError as exc:
                 self.login = not_acting = str(exc)
                 log.warning("Could not log in to retry: %s", exc)
@@ -429,7 +426,7 @@ class Doctor:
         if cached is not None and cached[0] == task.finished:
             return cached[1]
         try:
-            found = attempts.parse(tractor.log(job, task))
+            found = tractor.attempts(tractor.log(job, task))
         except FarmError as exc:
             problems.append(str(exc))
             found = []
@@ -466,13 +463,11 @@ def _service_changes(
     return changes
 
 
-def _retry(
-    connection: Connection, plan: Plan, changes: list[tuple[int, str, str]]
-) -> None:
+def _retry(client: Client, plan: Plan, changes: list[tuple[int, str, str]]) -> None:
     job, task = plan.diagnosis.job, plan.diagnosis.task
     for cid, _before, after in changes:
-        connection.set_service(job.jid, cid, after)
-    connection.retry_task(job.jid, task.tid)
+        client.set_service(job.jid, cid, after)
+    client.retry(job.jid, [task.tid])
 
 
 def _entry(plan: Plan, settings: Settings) -> dict[str, Any]:

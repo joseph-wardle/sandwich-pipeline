@@ -32,7 +32,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import socket
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,12 +62,6 @@ class Paths:
     @property
     def password(self) -> Path:
         return self.config / "password"
-
-    @property
-    def session(self) -> Path:
-        """This computer's Tractor session: the engine ties a session to the
-        computer that logged in, so each keeps its own."""
-        return self.config / f"tractor.{socket.gethostname()}.session"
 
     @property
     def refused(self) -> Path:

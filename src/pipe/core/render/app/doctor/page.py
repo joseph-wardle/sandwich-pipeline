@@ -4,7 +4,7 @@ fail them, and what the doctor has retried.
 It runs the doctor's checks (`pipe.core.farm_doctor`) itself, so it shows
 the farm whether or not the headless doctor is running, and reads that
 doctor's status and journal from its files. Retry Selected retries the chosen
-tasks here and now, with the doctor's login.
+tasks here and now, with the window's Tractor login.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any
 
 from Qt import QtCore, QtGui, QtWidgets
 
-from pipe.core.farm_doctor import login, records
+from pipe.core.farm_doctor import records
 from pipe.core.farm_doctor import windows
 from pipe.core.farm_doctor.blades import (
     LOW_DISK_GB,
@@ -36,15 +36,14 @@ from pipe.core.farm_doctor.checkup import (
     Settings,
     group,
 )
-from pipe.core.farm_doctor.login import Connection, NoLogin
 from pipe.core.farm_doctor.policy import Action, Plan
 from pipe.core.render.app import background, icons, job_status, theme, widgets
 from pipe.core.render.app.doctor import labs, words
 from pipe.core.render.app.job_menu import JobMenu
-from pipe.core.render.app.login import load as remembered_login
 from pipe.core.render.app.login import shared_login
 from pipe.core.render.app.doctor.lab_map import LabMapWindow
 from pipe.core.render.app.doctor.lost import LOST, LostReport, read_lost, why_lost
+from pipe.core.tractor import LoginRefused
 from pipe.core.render.app.doctor.tries import (
     ATTEMPT_KEY,
     LogRequest,
@@ -252,7 +251,8 @@ class DoctorPage(QtWidgets.QWidget):
         self._problems.itemDoubleClicked.connect(lambda *_: self._open_job())
         # Pause, Change Priority and Archive the chosen problems' jobs, on a
         # right-click, as on the Overview.
-        self._job_menu = JobMenu(self, shared_login())
+        self._login = shared_login()
+        self._job_menu = JobMenu(self, self._login)
         self._job_menu.attach(
             self._problems,
             lambda items: [item.data(0, _DATA_ROLE).job for item in items],
@@ -449,6 +449,8 @@ class DoctorPage(QtWidgets.QWidget):
         )
 
     def _failed(self, exc: Exception) -> None:
+        if isinstance(exc, LoginRefused):
+            self._login.refused()
         self._busy = False
         self._status.setText(str(exc))
 
@@ -818,7 +820,7 @@ class DoctorPage(QtWidgets.QWidget):
         """Take the machine off the farm, or with `back_on`, put it back: only
         one taken off from here, as `_machine_actions` offers. Tractor refuses
         it to a login without the right."""
-        machine, address = health.blade.name, health.blade.address
+        machine = health.blade.name
         if not back_on:
             answer = QtWidgets.QMessageBox.question(
                 self,
@@ -829,16 +831,17 @@ class DoctorPage(QtWidgets.QWidget):
             if answer != QtWidgets.QMessageBox.Yes:
                 return
         doing = "Putting" if back_on else "Taking"
-        self._status.setText(
-            f"{doing} {machine} {'back on' if back_on else 'off'} the farm…"
-        )
+        where = "back on" if back_on else "off"
+        client = self._login.client(self, [], f"{doing} a machine {where} the farm")
+        if client is None:
+            return
+        self._status.setText(f"{doing} {machine} {where} the farm…")
 
         def change() -> None:
-            connection = self._connect()
             if back_on:
-                connection.unnimby(machine, address)
+                client.unnimby(health.blade)
             else:
-                connection.nimby(machine, address)
+                client.nimby(health.blade)
             records.note_nimby(self._paths, machine, self._user, undo=back_on)
 
         background.run(
@@ -983,6 +986,10 @@ class DoctorPage(QtWidgets.QWidget):
         held = [p for p in plans if p.action is Action.HOLD]
         if held and not self._confirm_held(held):
             return
+        owners = sorted({p.diagnosis.job.owner for p in plans})
+        client = self._login.client(self, owners, "Retrying")
+        if client is None:
+            return
         settings = Settings(acting=True)
         self._status.setText(f"Retrying {words.count(len(plans), 'task')}…")
         self._retry.setEnabled(False)
@@ -990,27 +997,13 @@ class DoctorPage(QtWidgets.QWidget):
             lambda: self._doctor.retry(
                 plans,
                 settings,
-                self._connect,
+                client,
                 self._paths,
                 by=f"{self._user} (Farm Doctor tab)",
             ),
             self._retried,
             self._failed,
         )
-
-    def _connect(self) -> Connection:
-        def keyring() -> str | None:
-            # The Farm tab's remembered login, if it is this artist's own.
-            remembered = remembered_login()
-            return remembered[1] if remembered and remembered[0] == self._user else None
-
-        try:
-            return login.connect(self._paths, self._user, keyring)
-        except NoLogin as exc:
-            raise NoLogin(
-                "This needs your Tractor login. Retry any task once on a shot's "
-                "Farm tab with Remember ticked, then try again here."
-            ) from exc
 
     def _retried(self, entries: list[dict[str, Any]]) -> None:
         retried = sum(1 for e in entries if e.get("result") == "retried")

@@ -100,7 +100,7 @@ class JobMenu(QtCore.QObject):
         self._run(
             jobs,
             doing,
-            lambda user, password: tractor.pause(jobs, user, password, paused),
+            lambda client: client.pause(jobs, paused),
             lambda jids: f"{done} {_jobs_listed(jids)}",
         )
 
@@ -121,7 +121,7 @@ class JobMenu(QtCore.QObject):
         self._run(
             jobs,
             "Changing the priority of",
-            lambda user, password: tractor.set_priority(jobs, priority, user, password),
+            lambda client: client.set_priority(jobs, priority),
             lambda jids: f"Set priority {priority:g} on {_jobs_listed(jids)}",
         )
 
@@ -131,7 +131,7 @@ class JobMenu(QtCore.QObject):
         self._run(
             jobs,
             "Archiving",
-            lambda user, password: tractor.archive(jobs, user, password),
+            lambda client: client.archive(jobs),
             lambda jids: f"Archived {_jobs_listed(jids)}",
         )
 
@@ -161,17 +161,16 @@ class JobMenu(QtCore.QObject):
         self,
         jobs: list[Job],
         doing: str,
-        act: Callable[[str, str], list[int]],
+        act: Callable[[tractor.Client], list[int]],
         said: Callable[[list[int]], str],
     ) -> None:
         owners = sorted({job.owner for job in jobs})
-        login = self._login.current(self._parent, owners, doing)
-        if login is None:
+        client = self._login.client(self._parent, owners, doing)
+        if client is None:
             return
-        user, password = login
         self.message.emit(f"{doing} {_count(len(jobs), 'job')}…")
         background.run(
-            lambda: act(user, password),
+            lambda: act(client),
             lambda jids: self.changed.emit(said(jids)),
             self._failed,
         )

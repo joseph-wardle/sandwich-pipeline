@@ -165,8 +165,8 @@ class JobTasks(QtWidgets.QWidget):
         tids = [t.tid for t in self._selected_tasks()] if selected else []
         if selected and not tids:
             return
-        login = self._login.current(self, [job.owner], "Retrying")
-        if login is None:
+        client = self._login.client(self, [job.owner], "Retrying")
+        if client is None:
             return
         what = (
             f"{len(tids)} task{'s' if len(tids) != 1 else ''}"
@@ -174,9 +174,8 @@ class JobTasks(QtWidgets.QWidget):
             else "every errored task"
         )
         self.message.emit(f"Retrying {what} of job {job.jid}…")
-        user, password = login
         background.run(
-            lambda: tractor.retry(job, tids, user, password),
+            lambda: client.retry(job.jid, tids),
             lambda _: self._retried(job, what),
             self._retry_failed,
         )
@@ -270,7 +269,7 @@ class JobTasks(QtWidgets.QWidget):
     def _log_read(self, task: Task, text: str) -> None:
         if (current := self.current_task()) is None or current.tid != task.tid:
             return
-        tries = tractor.attempts(text)
+        tries = len(tractor.attempts(text))
         header = (
             f"{task.title}: {task.state}, {tries} attempt{'s' if tries != 1 else ''}"
         )

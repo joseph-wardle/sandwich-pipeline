@@ -1,4 +1,4 @@
-"""The Tractor login that retrying and archiving need"""
+"""The window's Tractor login, which changing jobs and machines needs."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import shutil
 import subprocess
 
 from Qt import QtCore, QtWidgets
+
+from pipe.core import tractor
 
 SECRET_TOOL = "secret-tool"
 _SERVICE = ("service", "sandwich-render-network-tractor")
@@ -73,6 +75,8 @@ class LoginDialog(QtWidgets.QDialog):
         note = QtWidgets.QLabel(
             f"{doing} needs the Tractor login of the jobs' owner ({', '.join(owners)}) "
             "or of a Tractor administrator."
+            if owners
+            else f"{doing} needs your Tractor login."
         )
         note.setWordWrap(True)
         form = QtWidgets.QFormLayout()
@@ -98,8 +102,8 @@ class LoginDialog(QtWidgets.QDialog):
 
 
 class TractorLogin(QtCore.QObject):
-    """The Tractor login for retrying and archiving, kept while the window is
-    open. `changed` follows a login given, forgotten or refused; `note` says
+    """The Tractor login for changing jobs and machines, kept while the window
+    is open. `changed` follows a login given, forgotten or refused; `note` says
     something the artist should know about it."""
 
     changed = QtCore.Signal()
@@ -107,23 +111,30 @@ class TractorLogin(QtCore.QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._login: tuple[str, str] | None = None
+        self._client: tractor.Client | None = None
 
-    def current(
+    def client(
         self, parent: QtWidgets.QWidget, owners: list[str], doing: str
-    ) -> tuple[str, str] | None:
-        """The login to use: this session's, else the remembered one, else asked
-        for; None if the artist cancels."""
-        if self._login is None:
+    ) -> tractor.Client | None:
+        """The client to use: this window's, else one for the remembered login,
+        else for one asked for; None if the artist cancels."""
+        if self._client is None:
             # Read only when needed: the keyring may ask to be unlocked.
-            self._login = load()
-        return self._login or self._ask(parent, owners, doing)
+            login = load() or self._ask(parent, owners, doing)
+            if login is None:
+                return None
+            user, password = login
+            self._client = tractor.Client(user, lambda: password)
+            self.changed.emit()
+        return self._client
 
     def user(self) -> str | None:
-        return self._login[0] if self._login else remembered_user()
+        return self._client.user if self._client else remembered_user()
 
     def forget(self) -> None:
-        self._login = None
+        if user := self.user():
+            tractor.forget_session(user)
+        self._client = None
         forget()
         self.changed.emit()
 
@@ -138,13 +149,12 @@ class TractorLogin(QtCore.QObject):
         dialog = LoginDialog(parent, owners, doing)
         if not dialog.exec_():
             return None
-        self._login = dialog.login()
-        if dialog.remember() and not save(*self._login):
+        login = dialog.login()
+        if dialog.remember() and not save(*login):
             self.note.emit(
                 "No keyring on this computer, so the login lasts until the window closes"
             )
-        self.changed.emit()
-        return self._login
+        return login
 
 
 _SHARED: TractorLogin | None = None

@@ -1,19 +1,26 @@
-"""Reading Tractor's jobs and blades, which needs no login, and retrying and archiving jobs, which does."""
+"""Reading Tractor's jobs, blades and logs, which needs no login, and changing them, which does."""
 
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
+import socket
 import ssl
 import sys
+import threading
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from env import Executables
+
+_logger = logging.getLogger(__name__)
 
 # Where every Houdini session and this window send jobs.
 TRACTOR_ENGINE = "tractor-engine.cs.byu.edu:443"
@@ -22,10 +29,20 @@ SYSTEM_CA_BUNDLE = "/etc/pki/tls/certs/ca-bundle.crt"
 # Every job a pipeline tool sends sets its environment from the production's
 # folders, which no other class's job names.
 _SANDWICH_ENV = "/job/sandwich/"
-# Each attempt at a command starts its log with a header like
-# "====[2026/11/13 15:35:57 /J18142/T3/C1.1/pdolbin@host on blade ]====".
-_ATTEMPT_HEADER = re.compile(r"^====\[\S+ \S+ /J\d+/T\d+/", re.MULTILINE)
 _RENDER_TITLE = re.compile(r"^Render (\S+) (\d+)$")
+# The first and last lines of each attempt in a task's log; see `Attempt`.
+ATTEMPT_HEADER = re.compile(
+    r"^====\[(?P<when>\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) "
+    r"/J(?P<jid>\d+)/T(?P<tid>\d+)/C(?P<cid>\d+)\.(?P<number>\d+)/"
+    r"(?P<sender>\S+) on (?P<blade>\S+) \]====[ \t]*$",
+    re.MULTILINE,
+)
+_ATTEMPT_EXIT = re.compile(
+    r"^====\[(?P<when>\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) process complete, "
+    r"exit code: (?P<code>-?\d+)\]====[ \t]*$",
+    re.MULTILINE,
+)
+_LOG_TIME = "%Y/%m/%d %H:%M:%S"
 
 STATES = {
     "B": "Blocked",
@@ -270,95 +287,66 @@ def is_ended(job_id: int) -> bool:
     return True
 
 
-def attempts(log_text: str) -> int:
-    return len(_ATTEMPT_HEADER.findall(log_text))
+@dataclass(frozen=True)
+class Attempt:
+    """One attempt at a command, from its task's log.
+
+    The log holds every attempt, oldest first. Each starts with a header naming
+    the command, the attempt and the blade, and ends with the exit code:
+
+        ====[2026/11/18 14:52:58 /J18230/T71/C68.3/pdolbin@cs-1017451 on yoshi ]====
+        ...the command's output...
+        ====[2026/11/18 14:53:56 process complete, exit code: 137]====
+
+    An attempt with no exit line was cut off: the blade stopped reporting, or
+    Tractor gave the command to another blade, before it finished.
+    """
+
+    jid: int
+    tid: int
+    cid: int
+    # Tractor counts each command's attempts from 1.
+    number: int
+    blade: str
+    # Seconds since the epoch. The engine logs in the farm's local time.
+    started: float
+    ended: float | None
+    # None when the log stops before the command did.
+    exit_code: int | None
+    # The command's output, headers aside.
+    text: str
+
+    @property
+    def key(self) -> str:
+        """Names this attempt uniquely on the engine, as its header does."""
+        return f"J{self.jid}/T{self.tid}/C{self.cid}.{self.number}"
 
 
-def retry(job: Job, task_ids: list[int], user: str, password: str) -> None:
-    """Run the tasks again, or every errored task of the job when `task_ids` is empty."""
-
-    def run(query: Any) -> None:
-        if task_ids:
-            for tid in task_ids:
-                query.retry(f"jid={job.jid} and tid={tid}")
-        else:
-            query.retryerrors(f"jid={job.jid}")
-
-    _as(user, password, f"retry job {job.jid}", run)
-
-
-def archive(jobs: list[Job], user: str, password: str) -> list[int]:
-    """Stop and archive the jobs, returning the ids archived."""
-    # Tractor names archiving a job "delete"; "undelete" restores it.
-    return _each(jobs, user, password, "archive", "archived", lambda q, s: q.delete(s))
-
-
-def pause(jobs: list[Job], user: str, password: str, paused: bool = True) -> list[int]:
-    """Pause the jobs, or resume them when `paused` is False, returning their ids.
-
-    A paused job starts no new tasks; tasks already rendering finish."""
-    if paused:
-        return _each(jobs, user, password, "pause", "paused", lambda q, s: q.pause(s))
-    return _each(jobs, user, password, "resume", "resumed", lambda q, s: q.unpause(s))
-
-
-def set_priority(
-    jobs: list[Job], priority: float, user: str, password: str
-) -> list[int]:
-    """Give the jobs `priority`, returning their ids. Higher runs sooner."""
-    return _each(
-        jobs,
-        user,
-        password,
-        "change the priority of",
-        "changed",
-        lambda q, s: q.chpri(s, priority=priority),
-    )
-
-
-def _each(
-    jobs: list[Job],
-    user: str,
-    password: str,
-    verb: str,
-    done_word: str,
-    act: Callable[[Any, str], None],
-) -> list[int]:
-    """`act` on each job in turn, as `user`, returning the ids acted on. If
-    Tractor stops partway, the error says which jobs were already done."""
-    acted: list[int] = []
-
-    def run(query: Any) -> None:
-        for job in jobs:
-            act(query, f"jid={job.jid}")
-            acted.append(job.jid)
-
-    ids = ", ".join(str(job.jid) for job in jobs)
-    try:
-        _as(user, password, f"{verb} job {ids}", run)
-    except FarmError as exc:
-        if acted and not isinstance(exc, LoginRefused):
-            done = ", ".join(map(str, acted))
-            these = f"Job {done} was" if len(acted) == 1 else f"Jobs {done} were"
-            raise FarmError(f"{exc}. {these} {done_word} before it stopped.") from exc
-        raise
-    return acted
-
-
-def _as(user: str, password: str, action: str, run: Callable[[Any], None]) -> None:
-    """Log in to Tractor as `user` and `run` with the query API."""
-    query = _query(user, password)
-    try:
-        run(query)
-    except query.PasswordRequired as exc:
-        raise LoginRefused(
-            f"Tractor refused the login for {user}. Check the password, and that "
-            f"{user} owns the job or is a Tractor administrator."
-        ) from exc
-    except query.TractorQueryError as exc:
-        raise FarmError(f"Tractor refused to {action}: {exc}") from exc
-    finally:
-        query.closeEngineClient()
+def attempts(log_text: str) -> list[Attempt]:
+    """Every attempt a task's log records, oldest first."""
+    headers = list(ATTEMPT_HEADER.finditer(log_text))
+    found = []
+    for index, header in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(log_text)
+        body = log_text[header.end() : end]
+        # The last exit line, as a command's own output never prints one.
+        exit_line = None
+        for exit_line in _ATTEMPT_EXIT.finditer(body):
+            pass
+        found.append(
+            Attempt(
+                jid=int(header["jid"]),
+                tid=int(header["tid"]),
+                cid=int(header["cid"]),
+                number=int(header["number"]),
+                blade=header["blade"],
+                started=_log_seconds(header["when"]),
+                ended=_log_seconds(exit_line["when"]) if exit_line else None,
+                exit_code=int(exit_line["code"]) if exit_line else None,
+                text=body[: exit_line.start()] if exit_line else body,
+            )
+        )
+    return found
 
 
 def use_tractor_api() -> None:
@@ -369,15 +357,198 @@ def use_tractor_api() -> None:
         sys.path.append(api)
 
 
-def _query(user: str, password: str) -> Any:
-    use_tractor_api()
-    import tractor.api.query as query
+class Client:
+    """Logged in to Tractor as `user`, for changing jobs and blades.
 
-    host, _, port = TRACTOR_ENGINE.partition(":")
-    query.setEngineClientParam(
-        hostname=host, port=int(port or 80), user=user, password=password, debug=False
-    )
-    return query
+    Tractor gives each login a session, which only the computer that logged in
+    may use. The client keeps it in a file readable only by this user and goes
+    on using it for as long as the engine accepts it, so `password` is asked
+    for only when there is no session, as after the engine restarts. It never
+    logs out, as that would end the session it keeps.
+    """
+
+    def __init__(
+        self,
+        user: str,
+        password: Callable[[], str],
+        refused: Callable[[], None] | None = None,
+    ) -> None:
+        use_tractor_api()
+        import tractor.base.EngineClient as engine_client
+
+        host, _, port = TRACTOR_ENGINE.partition(":")
+        self.user = user
+        # How it last logged in, "session" or "password"; "" until it has.
+        self.how = ""
+        self._password = password
+        # Called when Tractor refuses the password, before LoginRefused is raised.
+        self._refused = refused
+        self._errors = engine_client
+        # Tractor's EngineClient, which ships untyped with RenderMan.
+        self._engine: Any = engine_client.EngineClient(
+            hostname=host,
+            port=int(port or 80),
+            user=user,
+            sessionFilename=str(session_file(user)),
+        )
+        # The window changes jobs from more than one thread at once.
+        self._lock = threading.Lock()
+
+    def open(self) -> None:
+        """Log in, reusing the kept session if the engine still accepts it.
+
+        Raises:
+            LoginRefused: Tractor refused the password.
+            FarmError: The engine can't be reached.
+        """
+        with self._lock:
+            self._open()
+
+    def retry(self, jid: int, tids: list[int]) -> None:
+        """Run the tasks again, or every errored task of the job when `tids` is empty."""
+        if not tids:
+            self._run(f"retry job {jid}", self._engine.retryAllErrorsInJob, jid)
+        for tid in tids:
+            self._run(
+                f"retry task {tid} of job {jid}", self._engine.retryTask, jid, tid
+            )
+
+    def set_service(self, jid: int, cid: int, service: str) -> None:
+        self._run(
+            f"change the service key of command {cid} of job {jid}",
+            self._engine.setCommandAttribute,
+            jid,
+            cid,
+            "service",
+            service,
+        )
+
+    def nimby(self, blade: Blade) -> None:
+        """Take `blade` off the farm: Tractor sends it no new work."""
+        self._run(
+            f"take {blade.name} off the farm",
+            self._engine.nimbyBlade,
+            blade.name,
+            blade.address,
+        )
+
+    def unnimby(self, blade: Blade) -> None:
+        """Put `blade` back on the farm."""
+        self._run(
+            f"put {blade.name} back on the farm",
+            self._engine.unnimbyBlade,
+            blade.name,
+            blade.address,
+        )
+
+    def archive(self, jobs: list[Job]) -> list[int]:
+        """Stop and archive the jobs, returning the ids archived."""
+        # Tractor names archiving a job "delete"; "undelete" restores it.
+        return self._each(jobs, "archive", "archived", self._engine.deleteJob)
+
+    def pause(self, jobs: list[Job], paused: bool = True) -> list[int]:
+        """Pause the jobs, or resume them when `paused` is False, returning their ids.
+
+        A paused job starts no new tasks; tasks already rendering finish."""
+        if paused:
+            return self._each(jobs, "pause", "paused", self._engine.pauseJob)
+        return self._each(jobs, "resume", "resumed", self._engine.unpauseJob)
+
+    def set_priority(self, jobs: list[Job], priority: float) -> list[int]:
+        """Give the jobs `priority`, returning their ids. Higher runs sooner."""
+        return self._each(
+            jobs,
+            "change the priority of",
+            "changed",
+            lambda jid: self._engine.setJobPriority(jid, priority),
+        )
+
+    def _each(
+        self, jobs: list[Job], verb: str, done_word: str, act: Callable[[int], None]
+    ) -> list[int]:
+        """`act` on each job in turn, returning the ids acted on. If Tractor
+        stops partway, the error says which jobs were already done."""
+        acted: list[int] = []
+        try:
+            for job in jobs:
+                self._run(f"{verb} job {job.jid}", act, job.jid)
+                acted.append(job.jid)
+        except FarmError as exc:
+            if acted and not isinstance(exc, LoginRefused):
+                done = ", ".join(map(str, acted))
+                these = f"Job {done} was" if len(acted) == 1 else f"Jobs {done} were"
+                raise FarmError(
+                    f"{exc}. {these} {done_word} before it stopped."
+                ) from exc
+            raise
+        return acted
+
+    def _run(self, doing: str, act: Callable[..., None], *args: Any) -> None:
+        with self._lock:
+            self._open()
+            try:
+                act(*args)
+                return
+            except self._errors.TransactionError as exc:
+                # The engine may have ended the session since it was checked. If
+                # it did, log in again and try once more; if not, Tractor refused.
+                if self._engine.canReuseSession():
+                    raise FarmError(f"Tractor refused to {doing}: {exc}") from exc
+                _logger.info("The Tractor session ended; logging in again to %s", doing)
+            except self._errors.EngineClientError as exc:
+                raise FarmError(f"Could not {doing}: {exc}") from exc
+            self._log_in()
+            try:
+                act(*args)
+            except self._errors.EngineClientError as exc:
+                raise FarmError(f"Tractor refused to {doing}: {exc}") from exc
+
+    def _open(self) -> None:
+        if self._engine.isOpen():
+            return
+        try:
+            reusable = self._engine.canReuseSession()
+        except self._errors.EngineClientError as exc:
+            raise FarmError(
+                f"Could not reach Tractor at {TRACTOR_ENGINE} ({exc})."
+            ) from exc
+        if reusable:
+            self.how = "session"
+        else:
+            self._log_in()
+
+    def _log_in(self) -> None:
+        self._engine.setParam(password=self._password(), newSession=True)
+        try:
+            self._engine.open()
+        except self._errors.OpenConnError as exc:
+            if "Unable to log in" in str(exc):
+                if self._refused is not None:
+                    self._refused()
+                raise LoginRefused(
+                    f"Tractor refused the password for {self.user}."
+                ) from exc
+            raise FarmError(
+                f"Could not reach Tractor at {TRACTOR_ENGINE} ({exc})."
+            ) from exc
+        except self._errors.EngineClientError as exc:
+            raise FarmError(f"Could not log in to Tractor: {exc}") from exc
+        finally:
+            # Only the session is kept from here on.
+            self._engine.setParam(newSession=False)
+        self.how = "password"
+        _logger.info("Logged in to Tractor as %s", self.user)
+
+
+def session_file(user: str) -> Path:
+    """Where `user`'s Tractor session on this computer is kept."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return config / "sandwich" / "tractor" / f"{user}@{socket.gethostname()}.session"
+
+
+def forget_session(user: str) -> None:
+    """Drop `user`'s kept session, so the next login sends the password."""
+    session_file(user).unlink(missing_ok=True)
 
 
 def _monitor(params: dict[str, str]) -> dict[str, Any]:
@@ -406,6 +577,10 @@ def _exists(path: str) -> bool:
             return True
     except OSError:
         return False
+
+
+def _log_seconds(text: str) -> float:
+    return datetime.strptime(text, _LOG_TIME).timestamp()
 
 
 def _metadata(text: str) -> dict[str, Any]:

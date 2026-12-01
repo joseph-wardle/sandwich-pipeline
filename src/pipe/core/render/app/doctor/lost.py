@@ -7,7 +7,6 @@ import re
 from dataclasses import dataclass
 
 from pipe.core import tractor
-from pipe.core.farm_doctor import attempts
 from pipe.core.farm_doctor.blades import BladeHealth
 from pipe.core.render.app.doctor import words
 from pipe.core.render.app.doctor.tries import ATTEMPT_KEY
@@ -47,7 +46,7 @@ def read_lost(health: BladeHealth) -> LostReport:
     lost = []
     for owner, jid, tid in tasks:
         try:
-            found = attempts.parse(tractor.task_log(owner, jid, tid))
+            found = tractor.attempts(tractor.task_log(owner, jid, tid))
         except tractor.FarmError:
             continue
         lost += [_Lost(a.started, _doing(a.text)) for a in found if a.key in wanted]
