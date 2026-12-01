@@ -11,6 +11,7 @@ import hou
 
 from pipe.core.playblast.viewer import open_viewer
 from pipe.core.shotgrid import Shot, ShotGrid
+from pipe.core.struct.timeline import HANDLE_DURATION, head_handle
 from pipe.core.ui import MessageDialog
 from pipe.dcc.houdini import runtime
 from pipe.dcc.houdini.playblast.dialog import HPlayblastDialog
@@ -50,10 +51,10 @@ def launch_playblast(description: str = "") -> None:
         ).exec_()
         return
 
-    camera_path = (
-        dialog.custom_camera_path if dialog.selected_source_mode == "custom" else None
-    )
-    playblaster = HPlayblaster().configure(shot, camera_path=camera_path)
+    custom = dialog.selected_source_mode == "custom"
+    camera_path = dialog.custom_camera_path if custom else None
+    tails = (0, 0) if custom else (head_handle(shot.frame_range[0]), HANDLE_DURATION)
+    playblaster = HPlayblaster().configure(shot, tails=tails, camera_path=camera_path)
     try:
         clips = playblaster.playblast()
     except Exception as exc:
