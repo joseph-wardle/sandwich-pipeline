@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import assert_never
 
 from Qt.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
+from Qt.QtGui import QResizeEvent
 from Qt.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,6 +21,7 @@ from Qt.QtWidgets import (
     QLayout,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -278,7 +280,7 @@ class _FolderRow(_Row):
 
     _destination: DiskDestination
     _directory: Path
-    _path_label: QLabel
+    _path_label: _PathLabel
 
     def __init__(self, destination: DiskDestination) -> None:
         super().__init__(destination)
@@ -290,9 +292,8 @@ class _FolderRow(_Row):
             self._build_options(browsable=destination.browsable)
 
     def _build_options(self, *, browsable: bool) -> None:
-        self._path_label = QLabel()
-        self._path_label.setTextFormat(Qt.TextFormat.PlainText)
-        self._show_directory()
+        self._path_label = _PathLabel()
+        self._path_label.set_path(self._directory)
         row = QHBoxLayout()
         row.addWidget(self._path_label, stretch=1)
         if browsable:
@@ -309,10 +310,6 @@ class _FolderRow(_Row):
     def chosen(self) -> ChosenDisk:
         return ChosenDisk(destination=self._destination, directory=self._directory)
 
-    def _show_directory(self) -> None:
-        self._path_label.setText(_elided_path(self._directory))
-        self._path_label.setToolTip(str(self._directory))
-
     def _on_browse(self) -> None:
         picked = QFileDialog.getExistingDirectory(
             self, "Choose a folder", str(self._directory)
@@ -320,18 +317,38 @@ class _FolderRow(_Row):
         if not picked:
             return
         self._directory = Path(picked)
-        self._show_directory()
+        self._path_label.set_path(self._directory)
         save_last_custom_folder(self._directory)
 
 
-_PATH_TAIL_PARTS = 4
+class _PathLabel(QLabel):
+    """A folder, cut from the left to the width it is given, since the end
+    of the path is what tells two folders apart. Widening the column shows more."""
 
+    _path: str
 
-def _elided_path(directory: Path) -> str:
-    parts = directory.parts
-    if len(parts) <= _PATH_TAIL_PARTS:
-        return str(directory)
-    return "…/" + "/".join(parts[-_PATH_TAIL_PARTS:])
+    def __init__(self) -> None:
+        super().__init__()
+        self._path = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        # Ignored, so the path never sets how wide the column must be.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def set_path(self, path: Path) -> None:
+        self._path = str(path)
+        self.setToolTip(self._path)
+        self._elide()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        self.setText(
+            self.fontMetrics().elidedText(
+                self._path, Qt.TextElideMode.ElideLeft, self.width()
+            )
+        )
 
 
 class _ShotGridRow(_Row):

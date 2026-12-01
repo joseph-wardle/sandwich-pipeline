@@ -11,6 +11,7 @@ from pipe.core.playblast.viewer.confirm_panel import ConfirmPanel, PanelStatus
 from pipe.core.playblast.viewer.cut_panel import CutSection
 from pipe.core.playblast.viewer.playlists import ReviewPlaylists
 
+# The column's starting and narrowest width; the artist can drag it wider.
 WIDTH = 300
 
 # Clips that still have something to deliver.
@@ -73,7 +74,7 @@ class ConfirmColumn(QWidget):
         column.setSpacing(style.PAD_M)
         column.addWidget(self._stack, stretch=1)
         column.addWidget(self._cut_section)
-        self.setFixedWidth(WIDTH)
+        self.setMinimumWidth(WIDTH)
         self.setVisible(self._has_confirmables() or self._cut_section.isVisible())
 
     def _has_confirmables(self) -> bool:
