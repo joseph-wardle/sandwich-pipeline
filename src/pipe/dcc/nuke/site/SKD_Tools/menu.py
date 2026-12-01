@@ -36,6 +36,17 @@ def make_skd_write_node():
     skd_write_node.main()
 
 
+def match_shot_comp_to_shotgrid():
+    import skd_write_node
+
+    skd_write_node.on_script_load()
+
+
+# Sets each opened shot comp's frame range from ShotGrid, and refreshes its
+# SKD Write nodes.
+nuke.addOnScriptLoad(match_shot_comp_to_shotgrid)
+
+
 def import_render_layers():
     import render_layer_selector
 
