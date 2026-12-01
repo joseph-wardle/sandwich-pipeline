@@ -11,7 +11,7 @@ from the login, so they can be read or shared without it:
   failures before then no longer count, and retries stop avoiding them.
 - focus.json: machines in hyperfocus, to test them: retries go to them first,
   while they're free. The window and `doctor focus` write it.
-- nimbied.json: machines a pipeline admin took off the farm from the window,
+- nimbied.json: machines taken off the farm from the window,
   so only those are ever put back: a lab machine nimbys itself while someone
   uses it, and putting that one back would send work to a machine in use.
 - pins.json: the tasks the doctor sent to a machine in hyperfocus, so it can
@@ -21,10 +21,10 @@ from the login, so they can be read or shared without it:
 Home folders are shared by every lab computer, so the Rancher window
 reads these wherever the doctor runs.
 
-Fresh starts and hyperfocus are asked for by anyone on the production, so they
-live in a folder the whole sandwich group may write, /job/sandwich/data/
-farm-doctor (`Paths.shared`), which the doctor reads each round: cleared.json
-and focus.json. Each notes who asked.
+Fresh starts, hyperfocus and taking machines off the farm are for anyone on
+the production, so cleared.json, focus.json and nimbied.json live in a folder
+the whole sandwich group may write, /job/sandwich/data/farm-doctor
+(`Paths.shared`), which the doctor reads each round. Each notes who asked.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-# The production's folder for fresh starts and hyperfocus.
+# The production's folder for what anyone asks of the doctor.
 _SHARED = "/job/sandwich/data/farm-doctor"
 # How many journal lines the window reads back.
 JOURNAL_LINES = 300
@@ -55,7 +55,7 @@ FOCUS_SECONDS = 4 * 3600
 class Paths:
     config: Path
     state: Path
-    # Where anyone on the production asks for fresh starts and hyperfocus;
+    # Where anyone asks for fresh starts and hyperfocus, and notes nimbys;
     # without it, the doctor's own state folder.
     shared: Path | None = None
 
@@ -82,7 +82,7 @@ class Paths:
 
     @property
     def requests(self) -> Path:
-        """Where fresh starts and hyperfocus are asked for."""
+        """Where fresh starts, hyperfocus and nimbys are noted."""
         return self.shared or self.state
 
     @property
@@ -95,7 +95,7 @@ class Paths:
 
     @property
     def nimbied(self) -> Path:
-        return self.state / "nimbied.json"
+        return self.requests / "nimbied.json"
 
     @property
     def pins(self) -> Path:

@@ -97,7 +97,7 @@ class RenderNetworkWindow(QtWidgets.QWidget):
         # The farm as a whole, beside the shot by shot work.
         self._overview = OverviewPage(getpass.getuser())
         self._overview.open_job.connect(self._open_farm_job)
-        self._doctor = DoctorPage()
+        self._doctor = DoctorPage(admin)
         self._doctor.open_job.connect(self._open_farm_job)
         # Any Tractor page's Refresh refreshes them all.
         for page in (self._farm, self._overview, self._doctor):

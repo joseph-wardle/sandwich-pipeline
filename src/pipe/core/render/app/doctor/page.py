@@ -140,14 +140,14 @@ class DoctorPage(QtWidgets.QWidget):
 
     def __init__(
         self,
+        admin: bool = False,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
-        """Who may do what is Tractor's to say, with each artist's own login:
-        nimbying, or retrying another's job, is refused to those without the
-        right. Fresh starts and hyperfocus, which Tractor can't check, anyone
-        may ask the automatic retries for, after a warning, through the
-        production's shared folder (`records.Paths.shared`)."""
+        """Anyone may give a machine a fresh start, hyperfocus on it or take it
+        off the farm; those not `admin` are warned it changes everyone's retries.
+        Tractor decides, by the artist's own login, who may nimby or retry."""
         super().__init__(parent)
+        self._admin = admin
         self._nimbied: dict[str, dict[str, Any]] = {}
         self._user = getpass.getuser()
         self._paths = records.default_paths()
@@ -704,23 +704,22 @@ class DoctorPage(QtWidgets.QWidget):
         self._machine_actions(menu, health)
         menu.exec_(self._blades.viewport().mapToGlobal(position))
 
-    def _renderers_only(self, title: str, question: str) -> bool:
-        """Ask `question`, warning that it's for the production's renderers:
-        anyone may, but it changes where everyone's retries go."""
+    def _ask(self, title: str, question: str) -> bool:
+        if not self._admin:
+            question += (
+                "\n\nThis changes where the automatic retries send everyone's "
+                "tasks, not just yours."
+            )
         answer = QtWidgets.QMessageBox.warning(
             self,
             title,
-            f"{question}\n\nDon't do this unless you're one of the production's "
-            "dedicated renderers. It changes where the automatic retries send "
-            "everyone's tasks, not just yours.",
+            question,
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
             QtWidgets.QMessageBox.No,
         )
         return answer == QtWidgets.QMessageBox.Yes
 
     def _machine_actions(self, menu: QtWidgets.QMenu, health: BladeHealth) -> None:
-        """What may be done to a machine: fresh starts and hyperfocus by anyone,
-        after a warning, and nimbying by anyone Tractor allows."""
         machine = health.blade.name
         fresh = menu.addAction("Fresh Start")
         fresh.setToolTip(
@@ -773,7 +772,7 @@ class DoctorPage(QtWidgets.QWidget):
                 if status is not None and not acting
                 else ""
             )
-            if not self._renderers_only(
+            if not self._ask(
                 "Hyperfocus",
                 f"Hyperfocus on {machine}?\n\nWhile it's free, the automatic "
                 "retries send it one task at a time, before any other machine, and "
@@ -784,7 +783,7 @@ class DoctorPage(QtWidgets.QWidget):
             ):
                 return
         try:
-            records.focus(self._paths, machine, getpass.getuser(), stop)
+            records.focus(self._paths, machine, self._user, stop)
         except OSError as exc:
             self._status.setText(f"Couldn't change {machine}'s hyperfocus: {exc}")
             return
@@ -818,17 +817,14 @@ class DoctorPage(QtWidgets.QWidget):
 
     def _set_nimby(self, health: BladeHealth, back_on: bool) -> None:
         """Take the machine off the farm, or with `back_on`, put it back: only
-        one taken off from here, as `_machine_actions` offers. Tractor refuses
-        it to a login without the right."""
+        one taken off from here, as `_machine_actions` offers."""
         machine = health.blade.name
         if not back_on:
-            answer = QtWidgets.QMessageBox.question(
-                self,
+            if not self._ask(
                 "Take Off the Farm",
                 f"Take {machine} off the farm?\n\nTractor nimbys it, so it gets no "
                 "new work until it's put back, from this menu.",
-            )
-            if answer != QtWidgets.QMessageBox.Yes:
+            ):
                 return
         doing = "Putting" if back_on else "Taking"
         where = "back on" if back_on else "off"
@@ -862,7 +858,7 @@ class DoctorPage(QtWidgets.QWidget):
         if item is None:
             return
         machine = item.text(0)
-        if not self._renderers_only(
+        if not self._ask(
             "Fresh Start",
             f"Give {machine} a fresh start?\n\nIts failures so far stop counting, "
             "so it's no longer flagged and retries stop avoiding it. Use this "
@@ -871,7 +867,7 @@ class DoctorPage(QtWidgets.QWidget):
         ):
             return
         try:
-            records.clear(self._paths, machine, getpass.getuser())
+            records.clear(self._paths, machine, self._user)
         except OSError as exc:
             self._status.setText(f"Couldn't give {machine} a fresh start: {exc}")
             return
