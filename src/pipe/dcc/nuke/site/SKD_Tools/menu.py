@@ -141,7 +141,7 @@ m.addCommand("luma Distort", "nuke.createNode('lumaDistort')", icon="MicrowaveIc
 m.addCommand("Lens", "nuke.createNode('Lens')", icon="MicrowaveIcon.png")
 print(f"nuke.nodePaste({_TOOLSETS / 'shotTemplate.nk'})")
 m.addCommand("SKD Write Node", "make_skd_write_node()", icon="MicrowaveIcon.png")
-m.addCommand("SKD Open Shot", "choose_shot()", icon="MicrowaveIcon.png")
+m.addCommand("SKD Open Shot", "choose_shot()", "ctrl+shift+o", icon="MicrowaveIcon.png")
 m.addCommand(
     "SKD Read Node", "make_skd_read_node()", "ctrl+shift+r", icon="MicrowaveIcon.png"
 )
