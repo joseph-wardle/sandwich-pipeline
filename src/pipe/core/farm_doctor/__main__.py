@@ -2,9 +2,9 @@
 
 Needs no Qt, so any Python 3.11 with the pipeline's `src` on its path will do:
 
-    PYTHONPATH=src .venv/bin/python -m pipe.core.render.doctor check
-    PYTHONPATH=src .venv/bin/python -m pipe.core.render.doctor login
-    PYTHONPATH=src .venv/bin/python -m pipe.core.render.doctor run --act
+    PYTHONPATH=src .venv/bin/python -m pipe.core.farm_doctor check
+    PYTHONPATH=src .venv/bin/python -m pipe.core.farm_doctor login
+    PYTHONPATH=src .venv/bin/python -m pipe.core.farm_doctor run --act
 
 `check` diagnoses the farm once and prints it. `run` checks every few minutes
 and notes in its journal what it would retry; with `--act` it retries for
@@ -28,12 +28,12 @@ from contextlib import contextmanager
 from typing import Any, TextIO
 
 from pipe.core import tractor
-from pipe.core.render.doctor import cron, login, policy, records
-from pipe.core.render.doctor.blades import History
-from pipe.core.render.doctor.checkup import Checkup, Doctor, Settings, group
-from pipe.core.render.doctor.login import Connection
-from pipe.core.render.doctor.policy import Action
-from pipe.core.render.doctor.records import Paths
+from pipe.core.farm_doctor import cron, login, policy, records
+from pipe.core.farm_doctor.blades import History
+from pipe.core.farm_doctor.checkup import Checkup, Doctor, Settings, group
+from pipe.core.farm_doctor.login import Connection
+from pipe.core.farm_doctor.policy import Action
+from pipe.core.farm_doctor.records import Paths
 from pipe.core.tractor import FarmError, LoginRefused
 
 log = logging.getLogger(__name__)
@@ -173,7 +173,7 @@ def _schedule(paths: Paths, args: argparse.Namespace) -> None:
     if args.act and not (paths.session.exists() or paths.password.exists()):
         sys.exit(
             "The doctor has no Tractor login to retry with. Run "
-            "`python -m pipe.core.render.doctor login` first."
+            "`python -m pipe.core.farm_doctor login` first."
         )
     arguments = ["--act"] if args.act else []
     arguments += ["--all-jobs"] if args.all_jobs else []
@@ -184,13 +184,11 @@ def _schedule(paths: Paths, args: argparse.Namespace) -> None:
     host = socket.gethostname()
     print(f"Cron on {host} now starts the farm doctor every 10 minutes, unless")
     print("it's already running. It first starts within 10 minutes; check on it")
-    print("from any lab computer with `python -m pipe.core.render.doctor status`.")
+    print("from any lab computer with `python -m pipe.core.farm_doctor status`.")
     print(
         f"\nIts output goes to {paths.state / 'doctor.log'}. The crontab line:\n{line}"
     )
-    print(
-        f"\nTo stop it, run `python -m pipe.core.render.doctor unschedule` on {host},"
-    )
+    print(f"\nTo stop it, run `python -m pipe.core.farm_doctor unschedule` on {host},")
     print("then end the running doctor with `kill <pid>`, the pid `status` shows.")
 
 

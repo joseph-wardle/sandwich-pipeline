@@ -10,11 +10,15 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from Qt import QtCore, QtGui, QtWidgets
 
 from pipe.core import tractor
+from pipe.core.farm_doctor.blades import BladeHealth, Failure
+from pipe.core.farm_doctor.checkup import Problem
 from pipe.core.render.app import background, theme, widgets
+from pipe.core.render.app.doctor import words
 
 _DATA_ROLE = QtCore.Qt.UserRole
 # Logs read in the last minute are shown again without asking Tractor.
@@ -186,3 +190,106 @@ def _try_span(text: str, key: str) -> tuple[int, int]:
 
 def _same(a: TryRow, b: TryRow) -> bool:
     return (a.jid, a.tid, a.key) == (b.jid, b.tid, b.key)
+
+
+# A failed attempt's key, such as "J18230/T71/C68.3": its job and task.
+ATTEMPT_KEY = re.compile(r"^J(\d+)/T(\d+)/")
+
+
+@dataclass(frozen=True)
+class LogRequest:
+    """A task whose Tractor log to download."""
+
+    owner: str
+    jid: int
+    tid: int
+    title: str
+
+
+def save_logs(
+    target: Path, wanted: list[LogRequest], title: str
+) -> tuple[int, list[str]]:
+    """Write every task's Tractor log into the one text file `target`, each
+    under a heading naming its job and task. Returns how many were saved and
+    why the rest weren't.
+
+    Raises:
+        FarmError: The file couldn't be written.
+    """
+    rule = "#" * 80
+    parts = [f"{title}\nDownloaded {time.strftime('%Y-%m-%d %H:%M')}\n"]
+    saved, problems = 0, []
+    for request in wanted:
+        try:
+            text = tractor.task_log(
+                request.owner, request.jid, request.tid, request.title
+            )
+        except tractor.FarmError as exc:
+            problems.append(str(exc))
+            continue
+        parts.append(
+            f"\n{rule}\n# Job {request.jid}, task {request.tid}: {request.title} "
+            f"({request.owner})\n{rule}\n\n{text.rstrip()}\n"
+        )
+        saved += 1
+    try:
+        target.write_text("".join(parts), encoding="utf-8")
+    except OSError as exc:
+        raise tractor.FarmError(f"Could not write {target} ({exc}).") from exc
+    return saved, problems
+
+
+def problem_tries(problem: Problem) -> list[TryRow]:
+    """Every failed try of the problem's tasks, latest first."""
+    rows: list[tuple[float, TryRow]] = []
+    for plan in problem.plans:
+        d = plan.diagnosis
+        for f in d.findings:
+            rows.append(
+                (
+                    f.attempt.ended or f.attempt.started,
+                    TryRow(
+                        cells=(
+                            words.clock(f.attempt.ended or f.attempt.started),
+                            d.task.title,
+                            str(f.attempt.number or ""),
+                            f.attempt.blade,
+                            words.cause_label(f.cause.key),
+                        ),
+                        owner=d.job.owner,
+                        jid=d.job.jid,
+                        tid=d.task.tid,
+                        title=d.task.title,
+                        key=f.attempt.key if f.attempt.number else "",
+                        machine=f.attempt.blade,
+                        when=f.attempt.ended or f.attempt.started,
+                    ),
+                )
+            )
+    return [row for _, row in sorted(rows, key=lambda r: r[0], reverse=True)]
+
+
+def machine_tries(health: BladeHealth, failures: list[Failure]) -> list[TryRow]:
+    """The tries in `failures`, latest first; those from before the machine's
+    fresh start in grey."""
+    rows = []
+    for f in reversed(failures):
+        match = ATTEMPT_KEY.match(f.key)
+        if match is None:
+            continue
+        before = health.cleared is not None and f.when < health.cleared
+        problem = words.failure_label(f) + (" (before fresh start)" if before else "")
+        rows.append(
+            TryRow(
+                cells=(words.when(f.when), str(f.jid), f.task, problem),
+                owner=f.owner,
+                jid=int(match[1]),
+                tid=int(match[2]),
+                title=f.task,
+                key=f.key,
+                machine=health.blade.name,
+                when=f.when,
+                color=theme.DISABLED_TEXT if before else None,
+            )
+        )
+    return rows

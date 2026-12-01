@@ -1,7 +1,7 @@
 """The Farm Doctor tab: why the production's Tractor tasks fail, which blades
 fail them, and what the doctor has retried.
 
-It runs the doctor's checks (`pipe.core.render.doctor`) itself, so it shows
+It runs the doctor's checks (`pipe.core.farm_doctor`) itself, so it shows
 the farm whether or not the headless doctor is running, and reads that
 doctor's status and journal from its files. Retry Selected retries the chosen
 tasks here and now, with the doctor's login.
@@ -13,16 +13,14 @@ import getpass
 import html
 import re
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from Qt import QtCore, QtGui, QtWidgets
 
-from pipe.core import tractor
-from pipe.core.render.doctor import login, records
-from pipe.core.render.doctor import attempts, diagnose, windows
-from pipe.core.render.doctor.blades import (
+from pipe.core.farm_doctor import login, records
+from pipe.core.farm_doctor import windows
+from pipe.core.farm_doctor.blades import (
     LOW_DISK_GB,
     SILENT_SECONDS,
     WINDOW_SECONDS,
@@ -30,7 +28,7 @@ from pipe.core.render.doctor.blades import (
     Failure,
     History,
 )
-from pipe.core.render.doctor.checkup import (
+from pipe.core.farm_doctor.checkup import (
     PIN_SECONDS,
     Checkup,
     Doctor,
@@ -38,15 +36,23 @@ from pipe.core.render.doctor.checkup import (
     Settings,
     group,
 )
-from pipe.core.render.doctor.diagnose import MAX_ATTEMPTS, Cause, Diagnosis, Remedy
-from pipe.core.render.doctor.login import Connection, NoLogin
-from pipe.core.render.doctor.policy import Action, Plan
-from pipe.core.render.app import background, icons, job_status, labs, theme, widgets
+from pipe.core.farm_doctor.login import Connection, NoLogin
+from pipe.core.farm_doctor.policy import Action, Plan
+from pipe.core.render.app import background, icons, job_status, theme, widgets
+from pipe.core.render.app.doctor import labs, words
 from pipe.core.render.app.job_menu import JobMenu
 from pipe.core.render.app.login import load as remembered_login
 from pipe.core.render.app.login import shared_login
-from pipe.core.render.app.lab_map import LabMapWindow
-from pipe.core.render.app.attempts_panel import TriesPanel, TryRow
+from pipe.core.render.app.doctor.lab_map import LabMapWindow
+from pipe.core.render.app.doctor.lost import LOST, LostReport, read_lost, why_lost
+from pipe.core.render.app.doctor.tries import (
+    ATTEMPT_KEY,
+    LogRequest,
+    TriesPanel,
+    machine_tries,
+    problem_tries,
+    save_logs,
+)
 
 _REFRESH_MS = 60_000
 _DATA_ROLE = QtCore.Qt.UserRole
@@ -68,92 +74,7 @@ _RED, _AMBER, _GREEN, _GREY = "#f08080", "#e0b060", "#8fe0a0", "#a3a6ad"
 _ACTION_COLORS = {Action.HOLD: _RED, Action.WAIT: _GREY, Action.RETRY: _GREEN}
 # Automatic retries that haven't checked in this long have likely stopped.
 _STALE_SECONDS = 15 * 60
-_RUN_COMMAND = "python -m pipe.core.render.doctor schedule --act"
-# The doctor's words are a TD's. Artists see these instead, by cause key:
-# (what went wrong, what it means and what to do).
-_CAUSE_WORDS = {
-    "disk_quota": (
-        "Disk Quota Exceeded",
-        "The folder it saves to has used up its storage limit (quota). Free up "
-        "space there, then retry.",
-    ),
-    "shared_disk_full": (
-        "Shared drive is full",
-        "The shared drive it saves to is full. Free up space there, then retry.",
-    ),
-    "blade_disk_full": (
-        "Machine's disk is full",
-        "The farm machine's own disk is full. It should work on another machine.",
-    ),
-    "license": (
-        "No license available",
-        "Every license was in use for a moment. It works once one frees up.",
-    ),
-    "cook_error": (
-        "Error in the Houdini scene",
-        "A node in the hip file has an error, shown below. Fix it, then retry or "
-        "send again.",
-    ),
-    "out_of_memory": (
-        "Ran out of memory",
-        "It needed more memory than the machine had free. It should work on a "
-        "machine with more free memory.",
-    ),
-    "lost": (
-        "Machine crashed (Lost the command)",
-        "The machine went down partway through, often from running out of memory. "
-        "It should work on another machine.",
-    ),
-    "crash": (
-        "Crashed",
-        "The renderer or Houdini crashed. This usually works on the next try.",
-    ),
-    "gpu": (
-        "Graphics card error",
-        "The machine's graphics card failed or ran out of memory. It should work on "
-        "another machine.",
-    ),
-    "storage": (
-        "Couldn't reach the shared drive",
-        "The machine lost its connection to the shared drive. It should work on "
-        "another machine.",
-    ),
-    "command_not_found": (
-        "Software missing on the machine",
-        "The machine is missing a program the task runs. If every machine is "
-        "missing it, the job was set up wrong: tell a TD.",
-    ),
-    "missing_file": (
-        "A file is missing",
-        "It couldn't find a file it needs. If that happens on several machines, the "
-        "file really is missing: publish it or fix the path, then retry.",
-    ),
-    "python_error": (
-        "Pipeline script error",
-        "A pipeline script hit an error. If it happens on several machines, the "
-        "scene or the script needs fixing: tell a TD if it isn't yours.",
-    ),
-    "stopped": (
-        "Stopped",
-        "It was stopped partway, as when someone retries or kills it, or someone "
-        "sits down at the machine. It works on the next try.",
-    ),
-    "unknown": (
-        "Unrecognized error",
-        "The Farm Doctor doesn't recognize this error. Read the log below.",
-    ),
-}
-# The doctor's journal keeps a cause's label, not its key.
-_KEY_OF_LABEL = {
-    cause.label: cause.key
-    for cause in vars(diagnose).values()
-    if isinstance(cause, Cause)
-} | {"Its blade stopped reporting": "lost"}
-_ACTION_WORDS = {
-    Action.RETRY: "Retry now",
-    Action.WAIT: "Retry",
-    Action.HOLD: "Needs a fix",
-}
+_RUN_COMMAND = "python -m pipe.core.farm_doctor schedule --act"
 # The Machines table's columns that are colored or carry tooltips.
 _OS_COLUMN, _RENDERING_COLUMN, _FAILED_COLUMN = 3, 6, 8
 _LINUX, _WINDOWS = "Linux", "Windows"
@@ -162,12 +83,6 @@ _SYSTEM_TIPS = {
     _LINUX: "On Linux, so it can take farm work unless someone is using it",
     _WINDOWS: "Running Windows, so it takes no farm work until it's back on Linux",
 }
-# The cause the doctor gives a task its machine lost (exit code 223).
-_LOST = "lost"
-# husk's progress stamp, "[16:02:43/0:00]": the time, then how long it has rendered.
-_HUSK_TIMER = re.compile(r"\[\d\d:\d\d:\d\d/(\d+):(\d\d)\]")
-# A failed attempt's key, such as "J18230/T71/C68.3": its job and task.
-_ATTEMPT_KEY = re.compile(r"^J(\d+)/T(\d+)/")
 # Characters a log's file name shouldn't hold.
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 # Where the window keeps its settings, and the folder logs were last saved to.
@@ -182,10 +97,6 @@ _SPANS = (
     ("Last month", 31 * 24 * 3600),
 )
 _DEFAULT_SPAN = 1
-_AVOIDED = re.compile(r"!'([^']+)'")
-# A blade a task was sent to alone: 'yoshi', not after a "!".
-_PINNED = re.compile(r"(?:^|&& |\s)'([^']+)'")
-_MEMORY = re.compile(r"@\.mem > (\d+)")
 
 
 class DoctorPage(QtWidgets.QWidget):
@@ -200,8 +111,8 @@ class DoctorPage(QtWidgets.QWidget):
     _detail: QtWidgets.QTextBrowser
     _machine_detail: QtWidgets.QTextBrowser
     # Each side pane's failed tries, which open their logs.
-    _problem_tries: TriesPanel
-    _machine_tries: TriesPanel
+    problem_tries: TriesPanel
+    machine_tries: TriesPanel
     _blades: QtWidgets.QTreeWidget
     _activity: QtWidgets.QTreeWidget
     _summary: QtWidgets.QLabel
@@ -254,7 +165,7 @@ class DoctorPage(QtWidgets.QWidget):
         self._windows = set()
         # What the logs say about each machine's lost tasks, by machine, with
         # the failures it was read for: read once, as it takes a log per task.
-        self._lost_reports: dict[str, tuple[frozenset[str], _LostReport]] = {}
+        self._lost_reports: dict[str, tuple[frozenset[str], LostReport]] = {}
 
         title = widgets.PageHeading(
             "stethoscope",
@@ -551,25 +462,25 @@ class DoctorPage(QtWidgets.QWidget):
             )
         elif status.get("stopped"):
             text = (
-                f"Automatic retries stopped at {_clock(status['stopped'])}, so failed "
+                f"Automatic retries stopped at {words.clock(status['stopped'])}, so failed "
                 "tasks wait until someone retries them."
             )
         elif not _running(status):
             text = (
                 f"Automatic retries last checked the farm at "
-                f"{_clock(status.get('checked'))}, so they may have stopped."
+                f"{words.clock(status.get('checked'))}, so they may have stopped."
             )
         elif not status.get("acting"):
             text = (
                 "Automatic retries are only watching: they note what they would retry, "
-                f"but don't. Last checked at {_clock(status.get('checked'))}."
+                f"but don't. Last checked at {words.clock(status.get('checked'))}."
             )
         else:
             healthy = not status.get("error")
             text = (
                 "Automatic retries are on: failed tasks that can work are retried, "
                 "on machines that haven't failed them. Last checked at "
-                f"{_clock(status.get('checked'))}."
+                f"{words.clock(status.get('checked'))}."
             )
             if status.get("error"):
                 text += f" The last check failed: {status['error']}"
@@ -631,7 +542,7 @@ class DoctorPage(QtWidgets.QWidget):
                 item = self._problem_row(merged, kinds[0].job.title)
                 item.setText(
                     _PROBLEM,
-                    f"{item.text(_PROBLEM)} + {_count(len(kinds) - 1, 'more problem')}",
+                    f"{item.text(_PROBLEM)} + {words.count(len(kinds) - 1, 'more problem')}",
                 )
                 item.setData(0, _KINDS_ROLE, kinds)
                 for kind in kinds:
@@ -706,7 +617,7 @@ class DoctorPage(QtWidgets.QWidget):
                 item.setToolTip(
                     _RENDERING_COLUMN,
                     f"Tractor's dashboard shows {blade.running} here, but "
-                    f"{_count(rendering, 'task')} of any job is running: it still "
+                    f"{words.count(rendering, 'task')} of any job is running: it still "
                     "counts commands it lost track of.",
                 )
             if self._focus_until(blade.name):
@@ -729,8 +640,8 @@ class DoctorPage(QtWidgets.QWidget):
             self._machine_detail.clear()
             self._machine_tries.set_rows([])
             return
-        self._machine_tries.set_rows(_machine_tries(health, failures))
-        lost = frozenset(f.key for f in health.failures if f.cause == _LOST)
+        self._machine_tries.set_rows(machine_tries(health, failures))
+        lost = frozenset(f.key for f in health.failures if f.cause == LOST)
         cached = self._lost_reports.get(health.blade.name)
         report = cached[1] if cached and cached[0] == lost else None
         self._machine_detail.setHtml(
@@ -744,7 +655,7 @@ class DoctorPage(QtWidgets.QWidget):
         )
         if lost and report is None:
             background.run(
-                lambda: _read_lost(health),
+                lambda: read_lost(health),
                 lambda found: self._lost_read(health, lost, found),
                 lambda exc: self._status.setText(str(exc)),
             )
@@ -769,7 +680,7 @@ class DoctorPage(QtWidgets.QWidget):
             notes.insert(
                 0,
                 f"Taken off the farm by {taken.get('by')} at "
-                f"{_clock(float(taken.get('when', 0)))}",
+                f"{words.clock(float(taken.get('when', 0)))}",
             )
         return notes
 
@@ -968,7 +879,7 @@ class DoctorPage(QtWidgets.QWidget):
         self.refresh()
 
     def _lost_read(
-        self, health: BladeHealth, lost: frozenset[str], report: _LostReport
+        self, health: BladeHealth, lost: frozenset[str], report: LostReport
     ) -> None:
         self._lost_reports[health.blade.name] = (lost, report)
         item = self._blades.currentItem()
@@ -991,13 +902,15 @@ class DoctorPage(QtWidgets.QWidget):
             item = widgets.SortableItem(
                 [
                     time.strftime("%b %d %H:%M", time.localtime(entry.get("when", 0))),
-                    _who(str(entry.get("by", "doctor"))),
-                    _result_words(result),
+                    words.who(str(entry.get("by", "doctor"))),
+                    words.result_words(result),
                     f"{entry.get('jid')}  {entry.get('job', '')}",
                     str(entry.get("task", "")),
                     str(entry.get("owner", "")),
-                    _cause_label(_KEY_OF_LABEL.get(str(entry.get("cause", "")), "")),
-                    _kept_off(" ".join(str(s.get("after")) for s in services)),
+                    words.cause_label(
+                        words.KEY_OF_LABEL.get(str(entry.get("cause", "")), "")
+                    ),
+                    words.kept_off(" ".join(str(s.get("after")) for s in services)),
                 ]
             )
             item.setData(0, widgets.SORT_ROLE, float(entry.get("when", 0)))
@@ -1021,7 +934,9 @@ class DoctorPage(QtWidgets.QWidget):
         one of a job's several ways of failing."""
         first = problem.first
         d = first.diagnosis
-        when = f" at {_clock(first.retry_at)}" if first.action is Action.WAIT else ""
+        when = (
+            f" at {words.clock(first.retry_at)}" if first.action is Action.WAIT else ""
+        )
         job = problem.job
         item = widgets.SortableItem(
             [
@@ -1030,8 +945,8 @@ class DoctorPage(QtWidgets.QWidget):
                 "",
                 job.owner if title else "",
                 str(len(problem.plans)),
-                _cause_label(d.latest.cause.key),
-                _ACTION_WORDS[first.action] + when,
+                words.cause_label(d.latest.cause.key),
+                words.ACTION_WORDS[first.action] + when,
                 str(max(p.diagnosis.attempts for p in problem.plans)),
                 ", ".join(d.same_way_blades[-4:]),
             ]
@@ -1045,7 +960,7 @@ class DoctorPage(QtWidgets.QWidget):
         item.setForeground(
             _NEXT, QtGui.QBrush(QtGui.QColor(_ACTION_COLORS[first.action]))
         )
-        item.setToolTip(_PROBLEM, _why(d))
+        item.setToolTip(_PROBLEM, words.why(d))
         return item
 
     def _problem_chosen(self) -> None:
@@ -1056,7 +971,7 @@ class DoctorPage(QtWidgets.QWidget):
             self._detail.setHtml("<hr>".join(_describe(kind) for kind in kinds))
         else:
             self._detail.setHtml(_describe(problems[0]) if problems else "")
-        self._problem_tries.set_rows(_problem_tries(problems[0]) if problems else [])
+        self._problem_tries.set_rows(problem_tries(problems[0]) if problems else [])
         self._enable()
 
     # ---- acting --------------------------------------------------------
@@ -1069,7 +984,7 @@ class DoctorPage(QtWidgets.QWidget):
         if held and not self._confirm_held(held):
             return
         settings = Settings(acting=True)
-        self._status.setText(f"Retrying {_count(len(plans), 'task')}…")
+        self._status.setText(f"Retrying {words.count(len(plans), 'task')}…")
         self._retry.setEnabled(False)
         background.run(
             lambda: self._doctor.retry(
@@ -1100,15 +1015,15 @@ class DoctorPage(QtWidgets.QWidget):
     def _retried(self, entries: list[dict[str, Any]]) -> None:
         retried = sum(1 for e in entries if e.get("result") == "retried")
         failed = [e for e in entries if e.get("result") != "retried"]
-        text = f"Retried {_count(retried, 'task')}."
+        text = f"Retried {words.count(retried, 'task')}."
         if failed:
-            text += f" {len(failed)} not: {_result_words(str(failed[0].get('result')))}"
+            text += f" {len(failed)} not: {words.result_words(str(failed[0].get('result')))}"
         self._status.setText(text)
         self._enable()
         QtCore.QTimer.singleShot(3000, self.refresh)
 
     def _confirm_held(self, held: list[Plan]) -> bool:
-        reasons = sorted({_why(p.diagnosis) for p in held})
+        reasons = sorted({words.why(p.diagnosis) for p in held})
         answer = QtWidgets.QMessageBox.question(
             self,
             "Retry Anyway",
@@ -1137,7 +1052,7 @@ class DoctorPage(QtWidgets.QWidget):
 
     def _download_problem_logs(self) -> None:
         wanted = [
-            _LogRequest(
+            LogRequest(
                 p.diagnosis.job.owner,
                 p.diagnosis.job.jid,
                 p.diagnosis.task.tid,
@@ -1157,9 +1072,9 @@ class DoctorPage(QtWidgets.QWidget):
         health: BladeHealth = item.data(0, _DATA_ROLE)
         wanted = []
         for failure in self._span_failures(health):
-            if match := _ATTEMPT_KEY.match(failure.key):
+            if match := ATTEMPT_KEY.match(failure.key):
                 wanted.append(
-                    _LogRequest(
+                    LogRequest(
                         failure.owner, int(match[1]), int(match[2]), failure.task
                     )
                 )
@@ -1168,7 +1083,7 @@ class DoctorPage(QtWidgets.QWidget):
             wanted, name, f"Tractor logs of the tasks that failed on {name}"
         )
 
-    def _download_logs(self, wanted: list[_LogRequest], name: str, title: str) -> None:
+    def _download_logs(self, wanted: list[LogRequest], name: str, title: str) -> None:
         """Ask where to save, then write every task's Tractor log into one text
         file, offered as `name` and today's date."""
         wanted = list(dict.fromkeys(wanted))
@@ -1179,7 +1094,7 @@ class DoctorPage(QtWidgets.QWidget):
         suggested = folder / f"{_UNSAFE.sub('_', name)}_{time.strftime('%Y-%m-%d')}.txt"
         chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
             self,
-            f"Save {_count(len(wanted), 'Tractor log')} as",
+            f"Save {words.count(len(wanted), 'Tractor log')} as",
             str(suggested),
             "Text files (*.txt);;All files (*)",
         )
@@ -1187,15 +1102,15 @@ class DoctorPage(QtWidgets.QWidget):
             return
         target = Path(chosen)
         settings.setValue(_LOG_FOLDER_KEY, str(target.parent))
-        self._status.setText(f"Downloading {_count(len(wanted), 'log')}…")
+        self._status.setText(f"Downloading {words.count(len(wanted), 'log')}…")
         background.run(
-            lambda: _save_logs(target, wanted, title),
+            lambda: save_logs(target, wanted, title),
             lambda found: self._logs_saved(target, *found),
             self._failed,
         )
 
     def _logs_saved(self, target: Path, saved: int, problems: list[str]) -> None:
-        text = f"Saved {_count(saved, 'log')} to {target}."
+        text = f"Saved {words.count(saved, 'log')} to {target}."
         if problems:
             text += f" {len(problems)} couldn't be read: {problems[0]}"
         self._status.setText(text)
@@ -1227,9 +1142,9 @@ def _describe(problem: Problem) -> str:
     first = problem.first
     d = first.diagnosis
     latest = d.latest
-    label, advice = _cause_words(latest.cause.key)
+    label, advice = words.cause_words(latest.cause.key)
     color = _ACTION_COLORS[first.action]
-    why = _why(d)
+    why = words.why(d)
     extra = "" if why == advice else f"<p>{html.escape(why)}</p>"
     tasks = ", ".join(html.escape(p.diagnosis.task.title) for p in problem.plans[:30])
     if len(problem.plans) > 30:
@@ -1237,74 +1152,15 @@ def _describe(problem: Problem) -> str:
     return (
         f"<h3>{problem.job.jid} {html.escape(problem.job.title)}</h3>"
         f"<p><b>{html.escape(label)}.</b> {html.escape(advice)}</p>{extra}"
-        f"<p><b style='color:{color}'>{_next_step(first)}</b></p>"
+        f"<p><b style='color:{color}'>{words.next_step(first)}</b></p>"
         f"<p><b>From the log</b> of {html.escape(d.task.title)} (try "
         f"{latest.attempt.number}, on {html.escape(latest.attempt.blade)}):</p>"
-        f"<pre style='white-space: pre-wrap'>{html.escape(_evidence(d))}</pre>"
+        f"<pre style='white-space: pre-wrap'>{html.escape(words.evidence(d))}</pre>"
         f"<p><b>Failed this way on:</b> {html.escape(', '.join(d.same_way_blades))}</p>"
-        f"<p><b>{_count(len(problem.plans), 'task')}:</b> {tasks}</p>"
+        f"<p><b>{words.count(len(problem.plans), 'task')}:</b> {tasks}</p>"
         "<p>Their failed tries are listed below, latest first: click one to read "
         "its log.</p>"
     )
-
-
-def _cause_words(key: str) -> tuple[str, str]:
-    return _CAUSE_WORDS.get(key, _CAUSE_WORDS["unknown"])
-
-
-def _cause_label(key: str) -> str:
-    return _cause_words(key)[0] if key else ""
-
-
-def _why(d: Diagnosis) -> str:
-    """Why the task got its verdict, in an artist's words."""
-    cause = d.latest.cause
-    advice = _cause_words(cause.key)[1]
-    if d.verdict is not diagnose.Verdict.PERSON or cause.remedy is Remedy.PERSON:
-        return advice
-    if cause.blade_limit is not None and len(d.same_way_blades) >= cause.blade_limit:
-        return (
-            f"It failed the same way on {len(d.same_way_blades)} different machines, "
-            "so the problem is in the task, not the machines."
-        )
-    if d.attempts >= MAX_ATTEMPTS:
-        return f"It's still failing after {d.attempts} tries."
-    return advice
-
-
-def _next_step(plan: Plan) -> str:
-    """What happens to the task next, in a sentence."""
-    if plan.action is Action.HOLD:
-        if plan.diagnosis.verdict is not diagnose.Verdict.PERSON:
-            return "Its job is paused, so it won't be retried."
-        return "Needs a fix: retrying won't help until someone fixes it."
-    if not plan.steers:
-        where = "on any machine"
-    elif plan.needs_memory:
-        where = "on a machine with more free memory"
-    else:
-        where = "on a different machine"
-    if plan.avoid:
-        where += f", not {_either(plan.avoid)}"
-    if plan.action is Action.WAIT:
-        return f"Will be retried at {_clock(plan.retry_at)}, {where}."
-    return f"Will be retried now, {where}."
-
-
-def _evidence(d: Diagnosis) -> str:
-    """The log line that shows the cause, or what the exit code means."""
-    latest = d.latest
-    if latest.attempt.number and latest.evidence.startswith(
-        ("Exit code", "The log stops")
-    ):
-        if latest.cause.key == "lost":
-            return (
-                f"Exit code {latest.exit_code}: the machine restarted, and Tractor "
-                "lost track of the task."
-            )
-        if latest.cause.key == "stopped":
-            return f"Exit code {latest.exit_code}: Tractor stopped the task."
-    return latest.evidence
 
 
 def _running(status: dict[str, Any]) -> bool:
@@ -1334,9 +1190,11 @@ def _blade_state(health: BladeHealth, rendering: int) -> str:
 def _machine_notes(health: BladeHealth, focus_until: float | None = None) -> list[str]:
     notes = []
     if focus_until:
-        notes.append(f"Hyperfocus until {_clock(focus_until)}: retries go here first")
+        notes.append(
+            f"Hyperfocus until {words.clock(focus_until)}: retries go here first"
+        )
     if (offline := _offline_for(health)) is not None:
-        notes.append(f"Offline for {_ago(offline)}")
+        notes.append(f"Offline for {words.ago(offline)}")
     if health.blade.free_disk_gb < LOW_DISK_GB:
         notes.append(f"Only {health.blade.free_disk_gb:.0f} GB of disk space free")
     if health.cleared and time.time() - health.cleared < WINDOW_SECONDS:
@@ -1345,12 +1203,12 @@ def _machine_notes(health: BladeHealth, focus_until: float | None = None) -> lis
     if health.failures:
         counts: dict[str, int] = {}
         for failure in health.failures:
-            label = _failure_label(failure).lower()
+            label = words.failure_label(failure).lower()
             counts[label] = counts.get(label, 0) + 1
         listed = ", ".join(f"{label} ×{n}" for label, n in counts.items())
         notes.append(
-            f"Failed {_count(len(health.failures), 'task')} from "
-            f"{_count(health.jobs, 'job')}: {listed}"
+            f"Failed {words.count(len(health.failures), 'task')} from "
+            f"{words.count(health.jobs, 'job')}: {listed}"
         )
     return notes
 
@@ -1362,52 +1220,9 @@ def _offline_for(health: BladeHealth) -> float | None:
     return silent if silent > SILENT_SECONDS else None
 
 
-@dataclass(frozen=True)
-class _LogRequest:
-    """A task whose Tractor log to download."""
-
-    owner: str
-    jid: int
-    tid: int
-    title: str
-
-
-def _save_logs(
-    target: Path, wanted: list[_LogRequest], title: str
-) -> tuple[int, list[str]]:
-    """Write every task's Tractor log into the one text file `target`, each
-    under a heading naming its job and task. Returns how many were saved and
-    why the rest weren't.
-
-    Raises:
-        FarmError: The file couldn't be written.
-    """
-    rule = "#" * 80
-    parts = [f"{title}\nDownloaded {time.strftime('%Y-%m-%d %H:%M')}\n"]
-    saved, problems = 0, []
-    for request in wanted:
-        try:
-            text = tractor.task_log(
-                request.owner, request.jid, request.tid, request.title
-            )
-        except tractor.FarmError as exc:
-            problems.append(str(exc))
-            continue
-        parts.append(
-            f"\n{rule}\n# Job {request.jid}, task {request.tid}: {request.title} "
-            f"({request.owner})\n{rule}\n\n{text.rstrip()}\n"
-        )
-        saved += 1
-    try:
-        target.write_text("".join(parts), encoding="utf-8")
-    except OSError as exc:
-        raise tractor.FarmError(f"Could not write {target} ({exc}).") from exc
-    return saved, problems
-
-
 def _describe_machine(
     health: BladeHealth,
-    report: _LostReport | None,
+    report: LostReport | None,
     in_windows: bool,
     rendering: int,
     focus_until: float | None = None,
@@ -1418,12 +1233,14 @@ def _describe_machine(
     blade = health.blade
     flagged = (
         f"<p><b style='color:{_RED}'>Flagged:</b> it failed tasks from "
-        f"{_count(health.jobs, 'job')}, so retries avoid it.</p>"
+        f"{words.count(health.jobs, 'job')}, so retries avoid it.</p>"
         if health.suspect
         else ""
     )
     reported = (
-        f"{_ago(time.time() - blade.heartbeat)} ago" if blade.heartbeat else "never"
+        f"{words.ago(time.time() - blade.heartbeat)} ago"
+        if blade.heartbeat
+        else "never"
     )
     specs = (
         f"{html.escape(labs.lab_of(blade.name))} · {html.escape(blade.profile)} · "
@@ -1457,14 +1274,14 @@ def _describe_machine(
     lines: dict[str, int] = {}
     jobs: dict[int, list[Failure]] = {}
     for failure in health.failures:
-        label = _failure_label(failure)
+        label = words.failure_label(failure)
         tally[label] = tally.get(label, 0) + 1
-        line = _machine_evidence(failure)
+        line = words.machine_evidence(failure)
         lines[line] = lines.get(line, 0) + 1
         jobs.setdefault(failure.jid, []).append(failure)
     tallied = " · ".join(f"{html.escape(k)} ×{n}" for k, n in tally.items())
     hit = "".join(
-        f"<li>Job {jid} ({html.escape(found[0].owner)}): {_count(len(found), 'task')}</li>"
+        f"<li>Job {jid} ({html.escape(found[0].owner)}): {words.count(len(found), 'task')}</li>"
         for jid, found in sorted(jobs.items(), key=lambda j: -len(j[1]))
     )
     logged = "".join(
@@ -1473,76 +1290,13 @@ def _describe_machine(
     )
     return head + (
         f"<p><b>Failed here in the last 12 hours</b> "
-        f"({_count(len(health.failures), 'task')}): {tallied}</p>"
+        f"({words.count(len(health.failures), 'task')}): {tallied}</p>"
         f"<p><b>Jobs hit:</b></p><ul>{hit}</ul>"
-        f"{_why_lost(health, report)}"
+        f"{why_lost(health, report)}"
         f"<p><b>From the logs:</b></p><ul>{logged}</ul>"
         "<p>Its failed tasks are listed below, latest first: click one to read "
         "its log.</p>"
     )
-
-
-def _problem_tries(problem: Problem) -> list[TryRow]:
-    """Every failed try of the problem's tasks, latest first."""
-    rows: list[tuple[float, TryRow]] = []
-    for plan in problem.plans:
-        d = plan.diagnosis
-        for f in d.findings:
-            rows.append(
-                (
-                    f.attempt.ended or f.attempt.started,
-                    TryRow(
-                        cells=(
-                            _clock(f.attempt.ended or f.attempt.started),
-                            d.task.title,
-                            str(f.attempt.number or ""),
-                            f.attempt.blade,
-                            _cause_label(f.cause.key),
-                        ),
-                        owner=d.job.owner,
-                        jid=d.job.jid,
-                        tid=d.task.tid,
-                        title=d.task.title,
-                        key=f.attempt.key if f.attempt.number else "",
-                        machine=f.attempt.blade,
-                        when=f.attempt.ended or f.attempt.started,
-                    ),
-                )
-            )
-    return [row for _, row in sorted(rows, key=lambda r: r[0], reverse=True)]
-
-
-def _machine_tries(health: BladeHealth, failures: list[Failure]) -> list[TryRow]:
-    """The tries in `failures`, latest first; those from before the machine's
-    fresh start in grey."""
-    rows = []
-    for f in reversed(failures):
-        match = _ATTEMPT_KEY.match(f.key)
-        if match is None:
-            continue
-        before = health.cleared is not None and f.when < health.cleared
-        problem = _failure_label(f) + (" (before fresh start)" if before else "")
-        rows.append(
-            TryRow(
-                cells=(_when(f.when), str(f.jid), f.task, problem),
-                owner=f.owner,
-                jid=int(match[1]),
-                tid=int(match[2]),
-                title=f.task,
-                key=f.key,
-                machine=health.blade.name,
-                when=f.when,
-                color=theme.DISABLED_TEXT if before else None,
-            )
-        )
-    return rows
-
-
-def _when(seconds: float) -> str:
-    """A time, with its day when it isn't today."""
-    if time.strftime("%x", time.localtime(seconds)) == time.strftime("%x"):
-        return _clock(seconds)
-    return time.strftime("%b %d %H:%M", time.localtime(seconds))
 
 
 def _saved_span() -> int:
@@ -1554,205 +1308,12 @@ def _saved_span() -> int:
     return index if 0 <= index < len(_SPANS) else _DEFAULT_SPAN
 
 
-@dataclass(frozen=True)
-class _Lost:
-    """A task a machine lost, as its log shows it."""
-
-    started: float
-    # What it was doing when it was lost, in a few words.
-    doing: str
-
-
-@dataclass(frozen=True)
-class _LostReport:
-    lost: tuple[_Lost, ...]
-    # When the machine last booted, if Tractor says.
-    booted: float | None
-
-
-def _read_lost(health: BladeHealth) -> _LostReport:
-    """On a pool thread: what the logs of the machine's lost tasks show."""
-    wanted = {f.key for f in health.failures if f.cause == _LOST}
-    tasks = {
-        (f.owner, int(m[1]), int(m[2]))
-        for f in health.failures
-        if f.key in wanted and (m := _ATTEMPT_KEY.match(f.key))
-    }
-    lost = []
-    for owner, jid, tid in tasks:
-        try:
-            found = attempts.parse(tractor.task_log(owner, jid, tid))
-        except tractor.FarmError:
-            continue
-        lost += [_Lost(a.started, _doing(a.text)) for a in found if a.key in wanted]
-    try:
-        booted = tractor.blade_booted(health.blade.name)
-    except tractor.FarmError:
-        booted = None
-    return _LostReport(tuple(sorted(lost, key=lambda x: x.started)), booted)
-
-
-def _doing(text: str) -> str:
-    """What a cut-off attempt was doing, from the end of its output."""
-    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith("+")]
-    last = lines[-1] if lines else ""
-    if "[denoise]" in last:
-        return "denoising"
-    timers = _HUSK_TIMER.findall(text)
-    if timers:
-        minutes, seconds = timers[-1]
-        if int(minutes) == 0 and int(seconds) < 30:
-            return "just starting to render"
-        return f"rendering, {minutes}:{seconds} in"
-    if "husk" in text:
-        return "loading the scene to render"
-    if "hou." in text or "hython" in text:
-        return "cooking in Houdini"
-    return "running"
-
-
-def _why_lost(health: BladeHealth, report: _LostReport | None) -> str:
-    """Why the machine lost its tasks, as far as their logs and Tractor show."""
-    count = sum(1 for f in health.failures if f.cause == _LOST)
-    if not count:
-        return ""
-    heading = (
-        f"<p><b>Why it lost {_count(count, 'task')}:</b> exit code 223 means "
-        "Tractor's service on the machine stopped while a task was running. When the "
-        "service came back, it couldn't tell whether the task had finished, so it "
-        "marked it failed.</p>"
-    )
-    if report is None:
-        return heading + "<p><i>Reading the lost tasks' logs…</i></p>"
-    points = []
-    starts = [x.started for x in report.lost]
-    gaps = sorted(b - a for a, b in zip(starts, starts[1:]) if b > a)
-    if len(starts) >= 3 and gaps and gaps[len(gaps) // 2] < 10 * 60:
-        points.append(
-            f"It lost {len(starts)} tasks between {_clock(starts[0])} and "
-            f"{_clock(starts[-1])}, taking on a new one about every "
-            f"{max(gaps[len(gaps) // 2] / 60, 1):.0f} min. So the service kept "
-            "restarting, rather than crashing once."
-        )
-    doing: dict[str, int] = {}
-    for x in report.lost:
-        kind = "rendering" if x.doing.startswith("rendering,") else x.doing
-        doing[kind] = doing.get(kind, 0) + 1
-    if doing:
-        listed = ", ".join(
-            f"{n} {kind}" for kind, n in sorted(doing.items(), key=lambda kv: -kv[1])
-        )
-        points.append(f"When they were lost: {listed}.")
-    jobs = {f.jid for f in health.failures if f.cause == _LOST}
-    kinds = {f.task.split(" ")[0] for f in health.failures if f.cause == _LOST}
-    if len(jobs) > 1 or len(kinds) > 1:
-        points.append(
-            f"They were {' and '.join(sorted(k.lower() for k in kinds))} tasks from "
-            f"{_count(len(jobs), 'job')}, so the cause is the machine, not a scene."
-        )
-    last = max(f.when for f in health.failures if f.cause == _LOST)
-    started = health.blade.service_started
-    if report.booted and report.booted > last:
-        points.append(
-            f"The machine rebooted at {_clock(report.booted)}, after its last lost "
-            "task, and has lost none since."
-        )
-    elif started and started > last:
-        points.append(f"Tractor's service on it last restarted at {_clock(started)}.")
-    elif report.booted:
-        points.append(
-            f"It hasn't rebooted since then (last booted {_clock(report.booted)})."
-        )
-    top = max(doing, key=lambda k: doing[k]) if doing else ""
-    if top == "denoising":
-        likely = (
-            "Most likely, denoising ran the machine out of memory, and the system "
-            "stopped Tractor's service along with it."
-        )
-    else:
-        likely = (
-            "Most likely, Tractor's service on this machine kept crashing or being "
-            "stopped, often from running out of memory as a task loads. A reboot "
-            "usually clears it; if it comes back, report the machine to the lab admins."
-        )
-    items = "".join(f"<li>{html.escape(point)}</li>" for point in points)
-    return (
-        heading
-        + (f"<ul>{items}</ul>" if items else "")
-        + f"<p>{html.escape(likely)}</p>"
-    )
-
-
-def _machine_evidence(failure: Failure) -> str:
-    """The failure's log line, or what its exit code means."""
-    if failure.cause == "lost" and failure.evidence.startswith(
-        ("Exit code", "The log")
-    ):
-        return "The machine restarted, and Tractor lost track of the task."
-    return failure.evidence
-
-
 def _failure_list(health: BladeHealth) -> str:
     lines = [
-        f"{_clock(f.when)}  J{f.jid} {f.task}: {_failure_label(f)}"
+        f"{words.clock(f.when)}  J{f.jid} {f.task}: {words.failure_label(f)}"
         for f in reversed(health.failures[-15:])
     ]
     return "\n".join(lines)
-
-
-def _failure_label(failure: Failure) -> str:
-    return _cause_label(failure.cause)
-
-
-def _who(by: str) -> str:
-    """Who retried: "Automatic" for the Farm Doctor, else the artist."""
-    return "Automatic" if by == "doctor" else by.split(" (")[0]
-
-
-def _result_words(result: str) -> str:
-    if result == "retried":
-        return "Retried"
-    if result == "would retry (watching only)":
-        return "Would retry (only watching)"
-    if result.startswith("would retry ("):
-        return "Not retried: no Tractor login"
-    if result.startswith("skipped: it is "):
-        state = result.removeprefix("skipped: it is ").split(" now")[0]
-        return f"Skipped: already {state}"
-    if result.startswith("failed: "):
-        return "Failed: " + result.removeprefix("failed: ")
-    if result == "freed":
-        return "Freed: it couldn't start on its hyperfocus machine"
-    return result.capitalize()
-
-
-def _kept_off(services: str) -> str:
-    """What a retry's service keys asked for, in words."""
-    machines = list(dict.fromkeys(_AVOIDED.findall(services)))
-    memory = [int(m) for m in _MEMORY.findall(services)]
-    pinned = list(dict.fromkeys(_PINNED.findall(services)))
-    parts = [f"Only on {_either(tuple(pinned))} (hyperfocus)"] if pinned else []
-    if machines:
-        parts.append(f"Not on {_either(tuple(machines))}")
-    if memory:
-        parts.append(f"needs {max(memory)} GB free memory")
-    return "; ".join(parts)
-
-
-def _either(names: tuple[str, ...]) -> str:
-    """'a', 'a or b', 'a, b or c', or 'a, b, c or 2 others'."""
-    shown = list(names[-3:])
-    if len(names) > 3:
-        return f"{', '.join(shown)} or {len(names) - 3} others"
-    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} or {shown[-1]}"
-
-
-def _ago(seconds: float) -> str:
-    if seconds < 3600:
-        return f"{seconds / 60:.0f} min"
-    if seconds < 2 * 86400:
-        return f"{seconds / 3600:.0f} h"
-    return f"{seconds / 86400:.0f} days"
 
 
 def _by_kind(problems: list[Problem]) -> list[Problem]:
@@ -1774,14 +1335,6 @@ def _item_key(item: QtWidgets.QTreeWidgetItem) -> tuple[int, str]:
     """What a Problems row stands for, to find it again once refreshed: its
     job, and for a row beneath a job, how its tasks failed."""
     return item.data(0, _KEY_ROLE)
-
-
-def _clock(when: float | None) -> str:
-    return time.strftime("%H:%M", time.localtime(when)) if when else "?"
-
-
-def _count(n: int, one: str, many: str | None = None) -> str:
-    return f"{n} {one if n == 1 else many or one + 's'}"
 
 
 def _table(headers: list[str]) -> QtWidgets.QTreeWidget:

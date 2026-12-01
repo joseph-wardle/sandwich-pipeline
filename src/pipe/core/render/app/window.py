@@ -12,7 +12,7 @@ from Qt import QtCore, QtGui, QtWidgets
 from pipe.core.publish import Target
 from pipe.core.render import render_status
 from pipe.core.render.app import background, icons, theme, widgets
-from pipe.core.render.app.doctor_page import DoctorPage
+from pipe.core.render.app.doctor.page import DoctorPage
 from pipe.core.render.app.farm import FarmTab
 from pipe.core.render.app.images import FrameViewer
 from pipe.core.render.app.overview import OverviewPage

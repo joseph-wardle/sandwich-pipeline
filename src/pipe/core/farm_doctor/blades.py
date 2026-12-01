@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from pipe.core.render.doctor.diagnose import Diagnosis
+from pipe.core.farm_doctor.diagnose import Diagnosis
 from pipe.core.tractor import Blade
 
 # How far back a blade's failures count against it.

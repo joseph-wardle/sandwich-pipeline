@@ -24,7 +24,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
-from pipe.core.render.doctor.diagnose import OUT_OF_MEMORY, Diagnosis, Verdict
+from pipe.core.farm_doctor.diagnose import OUT_OF_MEMORY, Diagnosis, Verdict
 
 # Seconds to wait after a task's last attempt before the doctor retries it,
 # by how many attempts it has had. Past the end of the list, the last applies.

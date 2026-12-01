@@ -5,7 +5,7 @@ may use. The doctor keeps each computer's id in its own session file, readable
 only by its user, and goes on using it for as long as the engine accepts it,
 so the password is sent only when the session has ended, as when the engine
 restarts. The password then comes from a password file,
-also readable only by its user, which `python -m pipe.core.render.doctor login`
+also readable only by its user, which `python -m pipe.core.farm_doctor login`
 writes.
 
 A refused password is never tried again until the password file changes, so
@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from pipe.core import tractor
-from pipe.core.render.doctor.records import Paths
+from pipe.core.farm_doctor.records import Paths
 from pipe.core.tractor import TRACTOR_ENGINE, FarmError, LoginRefused
 
 log = logging.getLogger(__name__)
@@ -115,13 +115,13 @@ def connect(
             secret, source = password(), "keyring"
         if secret is None:
             raise NoLogin(
-                f"The doctor has no Tractor login. Run `python -m pipe.core.render.doctor login` "
+                f"The doctor has no Tractor login. Run `python -m pipe.core.farm_doctor login` "
                 f"to save one for {user}."
             )
         if source == "password file" and _refused(paths):
             raise LoginRefused(
                 "Tractor refused the doctor's saved password, so it won't try it again. "
-                "Run `python -m pipe.core.render.doctor login` to save the new one."
+                "Run `python -m pipe.core.farm_doctor login` to save the new one."
             )
         client.setParam(password=secret, newSession=True)
         try:

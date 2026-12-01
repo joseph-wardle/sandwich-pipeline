@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pipe.core.render.doctor.records import Paths
+from pipe.core.farm_doctor.records import Paths
 from pipe.core.tractor import FarmError
 
 # Ends the doctor's crontab line, so it can be found and replaced.
@@ -42,7 +42,7 @@ def install(paths: Paths, run_arguments: list[str]) -> str:
     It runs this same Python on this same checkout, so it runs this branch's
     code for as long as the checkout stays on it.
     """
-    src = Path(__file__).resolve().parents[4]
+    src = Path(__file__).resolve().parents[3]
     log = paths.state / "doctor.log"
     paths.state.mkdir(parents=True, exist_ok=True)
     command = " ".join(
@@ -50,7 +50,7 @@ def install(paths: Paths, run_arguments: list[str]) -> str:
             f"cd {shlex.quote(str(src.parent))} &&",
             f"PYTHONPATH={shlex.quote(str(src))}",
             shlex.quote(sys.executable),
-            "-m pipe.core.render.doctor run --if-not-running",
+            "-m pipe.core.farm_doctor run --if-not-running",
             *(shlex.quote(argument) for argument in run_arguments),
             f">> {shlex.quote(str(log))} 2>&1",
         ]

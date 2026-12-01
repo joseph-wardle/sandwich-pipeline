@@ -18,13 +18,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pipe.core import tractor
-from pipe.core.render.doctor import attempts, blades, policy, records
-from pipe.core.render.doctor.attempts import Attempt
-from pipe.core.render.doctor.blades import BladeHealth, History
-from pipe.core.render.doctor.diagnose import Diagnosis, diagnose
-from pipe.core.render.doctor.login import Connection
-from pipe.core.render.doctor.policy import Action, Plan
-from pipe.core.render.doctor.records import Paths
+from pipe.core.farm_doctor import attempts, blades, policy, records
+from pipe.core.farm_doctor.attempts import Attempt
+from pipe.core.farm_doctor.blades import BladeHealth, History
+from pipe.core.farm_doctor.diagnose import Diagnosis, diagnose
+from pipe.core.farm_doctor.login import Connection
+from pipe.core.farm_doctor.policy import Action, Plan
+from pipe.core.farm_doctor.records import Paths
 from pipe.core.tractor import ERROR, FarmError, Job, Task
 
 log = logging.getLogger(__name__)

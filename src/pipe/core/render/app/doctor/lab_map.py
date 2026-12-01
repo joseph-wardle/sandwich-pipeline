@@ -11,7 +11,8 @@ import math
 
 from Qt import QtCore, QtGui, QtWidgets
 
-from pipe.core.render.app import labs, theme
+from pipe.core.render.app import theme
+from pipe.core.render.app.doctor import labs
 
 # How long one pulse of the highlighted desk takes, and how often it's redrawn.
 _PULSE_SECONDS = 1.4
