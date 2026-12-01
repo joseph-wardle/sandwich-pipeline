@@ -24,6 +24,8 @@ CURRENT_FOLDER_ID = DestinationId("current_folder")
 CURRENT_FOLDER_NAME = "Current Folder"
 CUSTOM_FOLDER_ID = DestinationId("custom_folder")
 CUSTOM_FOLDER_NAME = "Custom Folder"
+SHOT_FOLDER_ID = DestinationId("shot_folder")
+SHOT_FOLDER_NAME = "Shot Folder"
 RENDER_FOLDER_ID = DestinationId("render_folder")
 PREVIS_FOLDER_ID = DestinationId("previs_folder")
 
@@ -192,6 +194,8 @@ __all__ = [
     "EDIT_FOLDER_NAME",
     "PREVIS_FOLDER_ID",
     "RENDER_FOLDER_ID",
+    "SHOT_FOLDER_ID",
+    "SHOT_FOLDER_NAME",
     "AssetEntity",
     "Destination",
     "DestinationId",

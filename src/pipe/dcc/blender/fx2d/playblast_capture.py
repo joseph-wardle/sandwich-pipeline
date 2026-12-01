@@ -11,8 +11,9 @@ from bpy.types import Camera, CameraBackgroundImage, CompositorNodeTree, Scene
 from env_sg import DB_Config
 from pipe.core.hud import ARTIST, HudContent, labeled_line, line_date, line_shot
 from pipe.core.playblast import (
+    SHOT_FOLDER_ID,
+    SHOT_FOLDER_NAME,
     Destination,
-    DestinationId,
     DiskDestination,
     FFmpegPreset,
     PreviewClip,
@@ -30,7 +31,6 @@ from pipe.core.versioning import list_version_records, version_label
 from pipe.dcc.blender.fx2d import util
 from pipe.dcc.blender.fx2d.backdrop import BACKDROP
 
-SHOT_FOLDER_ID = DestinationId("shot_folder")
 _SAMPLES = 16
 _FRAMES = "playblast"
 _TREE = "skd_playblast"
@@ -70,7 +70,7 @@ def _destinations(shot_root: Path) -> tuple[Destination, ...]:
         ShotGridDestination(entity=ShotEntity(code)),
         DiskDestination(
             id=SHOT_FOLDER_ID,
-            name="Shot Folder",
+            name=SHOT_FOLDER_NAME,
             directory=shot_root / util.DEPARTMENT / "flip",
             preset=FFmpegPreset.WEB,
         ),

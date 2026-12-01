@@ -7,7 +7,11 @@ from __future__ import annotations
 from enum import Enum
 from pathlib import Path
 
-from pipe.core.util.paths import get_cache_path, get_production_path
+from pipe.core.util.paths import (
+    get_cache_path,
+    get_production_path,
+    production_relative_path,
+)
 
 SHOTS_DIRNAME = "shot"
 
@@ -32,18 +36,23 @@ PUBLISHING_DEPARTMENTS: tuple[str, ...] = tuple(
 
 
 def shot_folder(hip: Path) -> Path | None:
-    """The production folder of the shot whose department folder is `hip`, or None"""
-    for root in (get_production_path(), get_cache_path()):
-        if not hip.is_relative_to(root):
-            continue
-        parts = hip.relative_to(root).parts
-        if (
-            len(parts) == 3
-            and parts[0] == SHOTS_DIRNAME
-            and parts[2] in DEPARTMENT_OPTIONS
-        ):
-            return get_production_path() / parts[0] / parts[1]
+    """The production folder of the shot whose department folder is `hip`, or None."""
+    parts = _production_parts(hip)
+    if (
+        parts is not None
+        and len(parts) == 3
+        and parts[0] == SHOTS_DIRNAME
+        and parts[2] in DEPARTMENT_OPTIONS
+    ):
+        return get_production_path() / parts[0] / parts[1]
     return None
+
+
+def _production_parts(hip: Path) -> tuple[str, ...] | None:
+    if hip.is_relative_to(get_cache_path()):
+        return hip.relative_to(get_cache_path()).parts
+    relative = production_relative_path(hip)
+    return None if relative is None else relative.parts
 
 
 __all__ = [
