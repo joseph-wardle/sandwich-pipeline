@@ -106,7 +106,7 @@ class RigRow:
 class PublishSelection:
     """What the artist chose in the publish dialog."""
 
-    sets_to_export: tuple[str, ...] = attrs.field(validator=attrs.validators.min_len(1))
+    sets_to_export: tuple[str, ...]
     anims_to_keep: tuple[PublishedAnim, ...]
     # The version the dialog said this publish becomes.
     target: Target

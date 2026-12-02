@@ -16,7 +16,7 @@ from pipe.core.struct.timeline import Timeline, preroll_warning
 from pipe.core.ui import MessageDialog
 from pipe.dcc.maya.playblast import AnimPlayblastDialog
 
-from .anim_index import entries_to_json, index_key, read_anim_index
+from .anim_index import entries_to_json, index_key, read_anim_index, reindex
 from .anim_lock import confirm_locked_republish
 from .namespaces import namespace_of
 from .rig_selection import PublishSelection, select_rigs_to_publish
@@ -106,11 +106,18 @@ class AnimPublisher(VersionPublisher):
         self._selection = selection
         self._target = selection.target
         self._choice = selection.choice
-        mc.select(*selection.sets_to_export, replace=True)
-
         return True
 
     def _mayausd_export_and_finalize(self) -> None:
+        exporting = self._selection.sets_to_export
+        if not exporting:
+            # Only removing rigs
+            reindex(
+                self._target.current, self._publish_path, self._selection.anims_to_keep
+            )
+            return
+
+        mc.select(*exporting, replace=True)
         # The origin keys exist only while the export runs: the scene is saved
         # before this, and the undo on exit hands the artist their scene back
         # unchanged.
