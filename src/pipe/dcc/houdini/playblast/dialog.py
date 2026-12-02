@@ -13,6 +13,8 @@ from Qt import QtCore, QtWidgets
 from pipe.core.playblast import (
     CURRENT_FOLDER_ID,
     CURRENT_FOLDER_NAME,
+    SHOT_FOLDER_ID,
+    SHOT_FOLDER_NAME,
     Destination,
     DiskDestination,
     FFmpegPreset,
@@ -25,6 +27,7 @@ from pipe.core.playblast import (
 )
 from pipe.core.shotgrid import ShotGridError
 from pipe.core.ui import FAIL_STYLE, DialogButtons, set_tab_available
+from pipe.dcc.houdini.hipfile.departments import shot_folder
 from pipe.dcc.houdini.playblast.playblaster import viewport_color_scheme
 
 if TYPE_CHECKING:
@@ -37,6 +40,7 @@ SOURCE_MODE = Literal["shot", "custom"]
 
 # fx is the only department whose playblasts feed editorial.
 EDIT_DEPARTMENT = "fx"
+FLIP_DIRNAME = "flip"
 
 _SHOT_TAB_TIP = "Uses this file's shot camera and the ShotGrid cut range."
 _NO_SHOT_CONTEXT_TIP = "This .hip file is not in a shot. Use Custom Playblast instead."
@@ -56,7 +60,7 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
     CURRENT_VIEWPORT_CAMERA_TOKEN = "__current_viewport_camera__"
 
     # Key for the viewer's per-tool destination-toggle memory.
-    SETTINGS_KEY = "houdini_shot"
+    SETTINGS_KEY = "houdini_shot_v2"
 
     _background: QtWidgets.QComboBox
     _conn: ShotGrid
@@ -407,16 +411,27 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
             if shot_code
             else ()
         )
-        return (
-            *edit,
-            DiskDestination(
+        return (*edit, self._scene_folder(), custom_folder_destination())
+
+    @staticmethod
+    def _scene_folder() -> DiskDestination:
+        """`<shot>/<dept>/flip` for a shot department's hip, else the hip's
+        own folder."""
+        hip = Path(hou.text.expandString("$HIP"))
+        shot = shot_folder(hip)
+        if shot is None:
+            return DiskDestination(
                 id=CURRENT_FOLDER_ID,
                 name=CURRENT_FOLDER_NAME,
-                directory=self._current_scene_directory(),
+                directory=hip,
                 preset=FFmpegPreset.WEB,
                 default_on=False,
-            ),
-            custom_folder_destination(),
+            )
+        return DiskDestination(
+            id=SHOT_FOLDER_ID,
+            name=SHOT_FOLDER_NAME,
+            directory=shot / hip.name / FLIP_DIRNAME,
+            preset=FFmpegPreset.WEB,
         )
 
     def _review_entity(self) -> ReviewEntity:
@@ -433,13 +448,6 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
     # ------------------------------------------------------------------
     # hou queries
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _current_scene_directory() -> Path:
-        try:
-            return Path(hou.hipFile.path()).expanduser().resolve().parent
-        except Exception:
-            return Path.cwd()
 
     def _populate_custom_camera_options(self) -> None:
         self._custom_camera.clear()

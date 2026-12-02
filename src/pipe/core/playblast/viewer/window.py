@@ -13,6 +13,7 @@ from Qt.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QShortcut,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -163,13 +164,21 @@ class ViewerWindow(QMainWindow):
         self._transport.page_back.clicked.connect(lambda: self._turn_page(-1))
         self._transport.page_forward.clicked.connect(lambda: self._turn_page(1))
 
-        player_column = QVBoxLayout()
+        player = QWidget()
+        player_column = QVBoxLayout(player)
+        player_column.setContentsMargins(0, 0, 0, 0)
         player_column.setSpacing(style.GAP)
         player_column.addWidget(self._canvas, stretch=1)
         player_column.addWidget(self._transport)
-        layout.addLayout(player_column, stretch=1)
 
-        layout.addWidget(self._confirm)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(style.PAD_M)
+        splitter.addWidget(player)
+        splitter.addWidget(self._confirm)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        layout.addWidget(splitter, stretch=1)
         self._refresh_sidebar()
 
         # Confirm is a shortcut rather than a keyPressEvent branch: a focused
