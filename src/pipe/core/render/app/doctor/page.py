@@ -52,6 +52,8 @@ class DoctorPage(QtWidgets.QWidget):
             History(self._paths.history), paths=self._paths, all_jobs=True
         )
         self._busy = False
+        # A refresh was asked for during a read, which may predate what changed.
+        self._again = False
         # What a right-click on a job did, shown once with the list that reflects it.
         self._note = ""
 
@@ -104,8 +106,9 @@ class DoctorPage(QtWidgets.QWidget):
 
     def refresh(self) -> None:
         if self._busy:
+            self._again = True
             return
-        self._busy = True
+        self._busy, self._again = True, False
         self._say("Reading Tractor's logs…")
         background.run(self._read_all, self._read, self._failed)
 
@@ -123,6 +126,9 @@ class DoctorPage(QtWidgets.QWidget):
 
     def _read(self, found: _Found) -> None:
         self._busy = False
+        if self._again:
+            self.refresh()
+            return
         checkup, status, journal, in_windows, nimbied = found
         self._show_doctor_status(status)
         if status is not None and records.is_running(status):
@@ -140,7 +146,10 @@ class DoctorPage(QtWidgets.QWidget):
 
     def _failed(self, exc: Exception) -> None:
         self._busy = False
-        self._say(str(exc))
+        if self._again:
+            self.refresh()
+        else:
+            self._say(str(exc))
 
     def _say(self, text: str) -> None:
         self._status.setText(text)

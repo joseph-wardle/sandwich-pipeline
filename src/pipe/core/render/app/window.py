@@ -360,6 +360,15 @@ class RenderNetworkWindow(QtWidgets.QWidget):
 
     def _open_farm_job(self, shot: str, jid: int) -> None:
         """Show a job the Overview or the Farm Doctor chose, on its shot's Farm tab."""
+        if self._parms.working and shot != self._parms.shown:
+            # Opening another shot would stop Houdini partway through.
+            tell(
+                self,
+                f"Houdini is still busy with {self._parms.shown}. Open job {jid} "
+                "once it finishes.",
+                QtWidgets.QMessageBox.Information,
+            )
+            return
         self._go(0)
         self._shot_list.select(shot)
         self._choose_shot(shot)

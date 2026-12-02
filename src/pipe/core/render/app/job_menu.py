@@ -183,9 +183,8 @@ class JobMenu(QtCore.QObject):
     def _failed(self, exc: Exception) -> None:
         if isinstance(exc, LoginRefused):
             self._login.refused()
-        self.message.emit(str(exc))
         # What did happen before it stopped shows once the page reads Tractor.
-        QtCore.QTimer.singleShot(1000, lambda: self.changed.emit(""))
+        self.changed.emit(str(exc))
 
 
 def _unique(jobs: list[Job]) -> list[Job]:

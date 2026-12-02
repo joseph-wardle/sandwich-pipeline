@@ -131,7 +131,7 @@ class FarmTab(QtWidgets.QWidget):
         layout.addWidget(split, 1)
 
         self._refresher = widgets.Refresher(self, self.refresh)
-        self._tasks.changed.connect(self._refresher.soon)
+        self._tasks.changed.connect(self._retried)
         self._enable()
         self._show_login()
 
@@ -213,6 +213,9 @@ class FarmTab(QtWidgets.QWidget):
         self._enable()
         for column in range(self._jobs.columnCount()):
             self._jobs.resizeColumnToContents(column)
+        if current is None:
+            # Its job left the list, as when archived.
+            self._tasks.show_job(None)
         errored = sum(1 for j in jobs if j.errors)
         note, self._note = self._note, ""
         self._status.setText(
@@ -221,9 +224,9 @@ class FarmTab(QtWidgets.QWidget):
         )
         if wanted is not None and current is not None:
             self._job_chosen()
-        elif self._jobs.currentItem() is None and self._jobs.topLevelItemCount():
+        elif current is None and self._jobs.topLevelItemCount():
             self._jobs.setCurrentItem(self._jobs.topLevelItem(0))
-        elif shown is not None:
+        elif current is not None:
             # Refresh the open job's tasks too, keeping the artist's place.
             self._job_chosen(keep_log=True)
 
@@ -246,11 +249,11 @@ class FarmTab(QtWidgets.QWidget):
     def _acted(self, note: str) -> None:
         # Shown with the refreshed list, which would otherwise replace it at once.
         self._note = note
-        shown = self._tasks.job
-        if shown is not None and note.startswith("Archived"):
-            # Tractor no longer lists it; refresh() finds out which went.
-            self._tasks.show_job(None)
         self.refresh()
+
+    def _retried(self, note: str) -> None:
+        self._note = note
+        self._refresher.soon()
 
     def _forget_login(self) -> None:
         self._login.forget()

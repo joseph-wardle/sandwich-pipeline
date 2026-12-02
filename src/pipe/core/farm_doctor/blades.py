@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -87,8 +88,7 @@ class History:
     def __init__(self, path: Path | None = None, write: bool = False) -> None:
         self._path, self._write = path, write
         self._seen: dict[str, Failure] = {}
-        # How far into the file has been read.
-        self._read_to = 0
+        self._read_to, self._inode = 0, 0
         if path is not None and write:
             self._compact(path)
 
@@ -98,6 +98,8 @@ class History:
             return
         try:
             with self._path.open("rb") as file:
+                if (inode := os.fstat(file.fileno()).st_ino) != self._inode:
+                    self._read_to, self._inode = 0, inode
                 file.seek(self._read_to)
                 lines = file.read()
         except OSError:
@@ -136,7 +138,8 @@ class History:
             "".join(json.dumps(asdict(f)) + "\n" for f in kept), encoding="utf-8"
         )
         temporary.replace(path)
-        self._read_to = path.stat().st_size
+        written = path.stat()
+        self._read_to, self._inode = written.st_size, written.st_ino
 
 
 @dataclass(frozen=True)

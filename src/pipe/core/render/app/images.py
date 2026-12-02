@@ -58,14 +58,12 @@ class FrameViewer(QtWidgets.QWidget):
     _pixels: np.ndarray | None
     _wanted: tuple[Path, str] | None
     _scrub: QtCore.QTimer
-    _pending_frame: int | None
     _thumbs: tuple[Path, list[Thumbnail]] | None
     _wanted_sheet: Path | None
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self._shot, self._frames, self._pixels, self._wanted = None, [], None, None
-        self._pending_frame = None
         self._thumbs, self._wanted_sheet = None, None
         self._cache = OrderedDict()
 
@@ -224,11 +222,15 @@ class FrameViewer(QtWidgets.QWidget):
                 f"{self._shot} has no render layer {layer} on disk yet."
             )
             return
-        self._pending_frame = frame
         self._layer.setCurrentIndex(index)
         self._layer_changed()
-        if folder is not None and (found := self._version.findData(folder)) >= 0:
-            self._version.setCurrentIndex(found)
+        # findData can't match a Path, so it's looked for here.
+        folders = [self._version.itemData(i) for i in range(self._version.count())]
+        if folder in folders:
+            self._version.setCurrentIndex(folders.index(folder))
+        # Shown once its AOVs are read, which choosing the layer started.
+        if frame in self._frames:
+            self._set_frame(frame)
 
     def _layer_changed(self, *_: object) -> None:
         layer: RenderLayer | None = self._layer.currentData()
@@ -255,21 +257,22 @@ class FrameViewer(QtWidgets.QWidget):
         if product is None:
             return
         self._frames = list(product.frames)
-        frame = self._pending_frame if self._pending_frame in product.frames else None
-        self._pending_frame = None
         for widget in (self._slider, self._frame):
             widget.blockSignals(True)
             widget.setRange(self._frames[0], self._frames[-1])
-            widget.setValue(frame if frame is not None else self._frames[0])
             widget.blockSignals(False)
+        self._set_frame(self._frames[0])
         first = product.frames[self._frames[0]]
         background.run(
             lambda: frames.channel_groups(first),
-            self._groups_read,
+            lambda groups: self._groups_read(product, groups),
             lambda exc: self._failed(first, exc),
         )
 
-    def _groups_read(self, groups: list[ChannelGroup]) -> None:
+    def _groups_read(self, product: Product, groups: list[ChannelGroup]) -> None:
+        # The artist may have chosen another product, version or shot while it read.
+        if self._product.currentData() != product:
+            return
         previous = self._group.currentText()
         _refill(self._group, [(g.name, g) for g in groups])
         # Keep the AOV the artist was looking at, across versions and layers.
@@ -373,6 +376,13 @@ class FrameViewer(QtWidgets.QWidget):
         self._slider.setValue(frame)
         self._slider.blockSignals(False)
         self._load()
+
+    def _set_frame(self, frame: int) -> None:
+        """Move the slider and frame box to `frame` without reading it."""
+        for widget in (self._slider, self._frame):
+            widget.blockSignals(True)
+            widget.setValue(frame)
+            widget.blockSignals(False)
 
     def _frame_path(self) -> Path | None:
         product: Product | None = self._product.currentData()

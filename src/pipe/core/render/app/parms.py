@@ -254,7 +254,10 @@ class ParmsTab(QtWidgets.QWidget):
             self._request(SAVE, then=self._saved)
 
     def publish_lighting(self, choice: PublishChoice) -> None:
-        # Houdini opens the render hip again after, which drops unsaved edits.
+        # Houdini opens the render hip again after, even when it fails, which
+        # drops unsaved edits.
+        code = self.shown
+        assert code is not None
         self.after_unsaved(
             lambda: self._request(
                 PUBLISH_LIGHTING,
@@ -264,6 +267,7 @@ class ParmsTab(QtWidgets.QWidget):
                     "final": choice.final,
                 },
                 then=self._published_lighting,
+                failed=lambda: self._reopen(code),
             ),
             lambda: None,
         )

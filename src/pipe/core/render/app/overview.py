@@ -116,7 +116,7 @@ class OverviewPage(QtWidgets.QWidget):
         layout.addWidget(hint)
 
         self._refresher = widgets.Refresher(self, self.refresh)
-        self._tasks.changed.connect(self._refresher.soon)
+        self._tasks.changed.connect(self._retried)
 
     def refresh(self) -> None:
         self._status.setText("Asking Tractor…")
@@ -185,9 +185,11 @@ class OverviewPage(QtWidgets.QWidget):
         if current is not None:
             self._table.setCurrentItem(current, 0, QtCore.QItemSelectionModel.NoUpdate)
         self._table.blockSignals(False)
-        if current is not None:
-            # The open job's tasks too, keeping the artist's place.
-            self._tasks.show_job(current.data(0, _DATA_ROLE), keep_log=True)
+        # The open job's tasks too, keeping the artist's place, or none once
+        # its job is archived or filtered out.
+        self._tasks.show_job(
+            current.data(0, _DATA_ROLE) if current is not None else None, keep_log=True
+        )
         for column in range(len(_COLUMNS)):
             self._table.resizeColumnToContents(column)
         self._table.setColumnWidth(_PROGRESS, 110)
@@ -209,6 +211,10 @@ class OverviewPage(QtWidgets.QWidget):
     def _acted(self, note: str) -> None:
         self._note = note
         self.refresh()
+
+    def _retried(self, note: str) -> None:
+        self._note = note
+        self._refresher.soon()
 
     def _failed(self, exc: Exception) -> None:
         self._status.setText(str(exc))

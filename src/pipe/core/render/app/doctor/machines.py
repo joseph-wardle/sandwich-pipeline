@@ -83,6 +83,8 @@ class MachinesPane(QtWidgets.QWidget):
         # What the logs say about each machine's lost tasks, with the failures
         # it was read for: read once, as it takes a log per task.
         self._lost_reports: dict[str, tuple[frozenset[str], LostReport]] = {}
+        # The machines and lost tasks whose logs are being read now.
+        self._reading_lost: set[tuple[str, frozenset[str]]] = set()
         self._lab_map: LabMapWindow | None = None
 
         self._table = widgets.table(
@@ -252,24 +254,33 @@ class MachinesPane(QtWidgets.QWidget):
             self._tries.set_rows([])
             return
         self._tries.set_rows(machine_tries(health, failures))
-        lost = frozenset(f.key for f in health.failures if f.cause == LOST)
+        lost = _lost(health)
         cached = self._lost_reports.get(health.blade.name)
         report = cached[1] if cached and cached[0] == lost else None
         self._show_detail(health, report)
-        if lost and report is None:
+        reading = (health.blade.name, lost)
+        if lost and report is None and reading not in self._reading_lost:
+            self._reading_lost.add(reading)
             background.run(
                 lambda: read_lost(health),
-                lambda found: self._lost_read(health, lost, found),
-                lambda exc: self.message.emit(str(exc)),
+                lambda found: self._lost_read(reading, found),
+                lambda exc: self._lost_failed(reading, exc),
             )
 
     def _lost_read(
-        self, health: BladeHealth, lost: frozenset[str], report: LostReport
+        self, reading: tuple[str, frozenset[str]], report: LostReport
     ) -> None:
-        self._lost_reports[health.blade.name] = (lost, report)
+        self._reading_lost.discard(reading)
+        name, lost = reading
+        self._lost_reports[name] = (lost, report)
+        # The farm may have been read again meanwhile; show its newer health.
         current = self._current()
-        if current is not None and current.blade.name == health.blade.name:
-            self._show_detail(health, report)
+        if current is not None and (current.blade.name, _lost(current)) == reading:
+            self._show_detail(current, report)
+
+    def _lost_failed(self, reading: tuple[str, frozenset[str]], exc: Exception) -> None:
+        self._reading_lost.discard(reading)
+        self.message.emit(str(exc))
 
     def _show_detail(self, health: BladeHealth, report: LostReport | None) -> None:
         name = health.blade.name
@@ -606,6 +617,11 @@ def _describe(
         "<p>Its failed tasks are listed below, latest first: click one to read "
         "its log.</p>"
     )
+
+
+def _lost(health: BladeHealth) -> frozenset[str]:
+    """The machine's failures that were tasks lost with it."""
+    return frozenset(f.key for f in health.failures if f.cause == LOST)
 
 
 def _failed_note(health: BladeHealth) -> str:

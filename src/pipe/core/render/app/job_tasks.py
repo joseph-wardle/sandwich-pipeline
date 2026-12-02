@@ -32,13 +32,13 @@ class JobTasks(QtWidgets.QWidget):
     """A job's tasks beside the log of the one chosen.
 
     `message` carries a line for the owner's status; `changed` follows a retry,
-    or a failed one, after which the owner should read the farm again;
-    `loaded` follows each reading of the tasks; `activated` a double-clicked
-    task.
+    or a failed one, with the note to show once the owner has read the farm
+    again; `loaded` follows each reading of the tasks; `activated` a
+    double-clicked task.
     """
 
     message = QtCore.Signal(str)
-    changed = QtCore.Signal()
+    changed = QtCore.Signal(str)
     loaded = QtCore.Signal()
     activated = QtCore.Signal()
 
@@ -127,6 +127,10 @@ class JobTasks(QtWidgets.QWidget):
             return
         same = self._job is not None and self._job.jid == job.jid
         self._job = job
+        if not same:
+            # Task ids are per job, so the last job's rows must not be retried as this one's.
+            self._task_list, self._sizes = [], {}
+            self._tasks.clear()
         if not (same and keep_log):
             self._log.clear()
         background.run(
@@ -238,13 +242,17 @@ class JobTasks(QtWidgets.QWidget):
         self._log.setPlainText(f"Reading the log of {task.title}…")
         background.run(
             lambda: tractor.log(job, task),
-            lambda text: self._log_read(task, text),
+            lambda text: self._log_read(job, task, text),
             lambda exc: self._log.setPlainText(str(exc)),
         )
         self._enable()
 
-    def _log_read(self, task: Task, text: str) -> None:
-        if (current := self.current_task()) is None or current.tid != task.tid:
+    def _log_read(self, job: Job, task: Task, text: str) -> None:
+        current, shown = self.current_task(), self._job
+        if current is None or shown is None:
+            return
+        if (shown.jid, current.tid) != (job.jid, task.tid):
+            # Another task was chosen meanwhile, maybe of another job with this id.
             return
         tries = widgets.count(len(tractor.attempts(text)), "attempt")
         header = f"{task.title}: {task.state}, {tries}"
@@ -255,14 +263,13 @@ class JobTasks(QtWidgets.QWidget):
         self._log.moveCursor(QtGui.QTextCursor.End)
 
     def _retried(self, job: Job, what: str) -> None:
-        self.message.emit(f"Tractor is running {what} of job {job.jid} again.")
-        self.changed.emit()
+        self.changed.emit(f"Tractor is running {what} of job {job.jid} again")
 
     def _retry_failed(self, exc: Exception) -> None:
         if isinstance(exc, LoginRefused):
             self._login.refused()
-        self._failed(exc)
-        self.changed.emit()
+        # What did happen before it stopped shows once the owner reads Tractor.
+        self.changed.emit(_said(exc))
 
     def _selected_tasks(self) -> list[Task]:
         return [item.data(0, _DATA_ROLE) for item in self._tasks.selectedItems()]
@@ -275,7 +282,11 @@ class JobTasks(QtWidgets.QWidget):
         )
 
     def _failed(self, exc: Exception) -> None:
-        self.message.emit(str(exc) if isinstance(exc, FarmError) else f"Tractor: {exc}")
+        self.message.emit(_said(exc))
+
+
+def _said(exc: Exception) -> str:
+    return str(exc) if isinstance(exc, FarmError) else f"Tractor: {exc}"
 
 
 def _tasks_and_sizes(job: Job) -> tuple[list[Task], dict[str, list[FrameSize]]]:
