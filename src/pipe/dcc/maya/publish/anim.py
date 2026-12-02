@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 import maya.cmds as mc
 
+from pipe.core.publish import current_version, version_name
 from pipe.core.struct.timeline import Timeline, preroll_warning
 from pipe.core.ui import MessageDialog
 from pipe.dcc.maya.playblast import AnimPlayblastDialog
@@ -53,6 +54,7 @@ class AnimPublisher(VersionPublisher):
     _timeline: Timeline
     _init_success: bool
     _selection: PublishSelection
+    _previous: str
 
     def __init__(self) -> None:
         super().__init__(use_sg_entity=False)
@@ -106,6 +108,10 @@ class AnimPublisher(VersionPublisher):
         self._selection = selection
         self._target = selection.target
         self._choice = selection.choice
+        previous = current_version(selection.target.current)
+        self._previous = (
+            "the previous version" if previous is None else version_name(previous)
+        )
         return True
 
     def _mayausd_export_and_finalize(self) -> None:
@@ -150,8 +156,10 @@ class AnimPublisher(VersionPublisher):
         }
 
     def _detail(self) -> str:
+        # Read inside the announcement's parentheses: "(v006, yoon, removed chubby)".
         rigs = ", ".join(
-            namespace_of(cache_set) for cache_set in self._selection.sets_to_export
+            [namespace_of(cache_set) for cache_set in self._selection.sets_to_export]
+            + [f"removed {entry.name}" for entry in self._selection.anims_to_remove]
         )
         warning = preroll_warning(self._shot)
         return f"{rigs}\n{warning}" if warning else rigs
@@ -164,6 +172,13 @@ class AnimPublisher(VersionPublisher):
             warnings.append(
                 "Kept from the previous publish:\n"
                 + "\n".join(f"    • {entry.name}" for entry in kept)
+            )
+        if removed := self._selection.anims_to_remove:
+            warnings.append(
+                "Removed from the shot:\n"
+                + "\n".join(f"    • {entry.name}" for entry in removed)
+                + f"\nTo bring them back, make {self._previous} current in "
+                "Version History."
             )
 
         exported = {
