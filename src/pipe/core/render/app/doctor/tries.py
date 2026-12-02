@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
 from Qt import QtCore, QtGui, QtWidgets
@@ -26,6 +27,10 @@ _CACHE_SECONDS = 60.0
 _TRY_SHADE = QtGui.QColor(theme.INFO_FILL)
 _ERROR_SHADE = QtGui.QColor(theme.DANGER_FILL)
 _ERROR_LINE = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
+# Characters a log's file name shouldn't hold.
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+# The setting for the folder logs were last saved to.
+_LOG_FOLDER_KEY = "doctor/log_folder"
 
 
 @dataclass(frozen=True)
@@ -230,6 +235,45 @@ def save_logs(
     except OSError as exc:
         raise tractor.FarmError(f"Could not write {target} ({exc}).") from exc
     return saved, problems
+
+
+def download_logs(
+    parent: QtWidgets.QWidget,
+    wanted: list[LogRequest],
+    name: str,
+    title: str,
+    say: Callable[[str], None],
+) -> None:
+    """Ask where to save, then write every task's Tractor log into one text
+    file, offered as `name` and today's date. `say` reports how it went."""
+    wanted = list(dict.fromkeys(wanted))
+    if not wanted:
+        return
+    settings = widgets.settings()
+    folder = Path(str(settings.value(_LOG_FOLDER_KEY, "") or Path.home()))
+    suggested = folder / f"{_UNSAFE.sub('_', name)}_{time.strftime('%Y-%m-%d')}.txt"
+    chosen, _ = QtWidgets.QFileDialog.getSaveFileName(
+        parent,
+        f"Save {widgets.count(len(wanted), 'Tractor log')} as",
+        str(suggested),
+        "Text files (*.txt);;All files (*)",
+    )
+    if not chosen:
+        return
+    target = Path(chosen)
+    settings.setValue(_LOG_FOLDER_KEY, str(target.parent))
+    say(f"Downloading {widgets.count(len(wanted), 'log')}…")
+
+    def saved(found: tuple[int, list[str]]) -> None:
+        count, problems = found
+        text = f"Saved {widgets.count(count, 'log')} to {target}."
+        if problems:
+            text += f" {len(problems)} couldn't be read: {problems[0]}"
+        say(text)
+
+    background.run(
+        lambda: save_logs(target, wanted, title), saved, lambda exc: say(str(exc))
+    )
 
 
 def problem_tries(problem: Problem) -> list[TryRow]:

@@ -49,6 +49,8 @@ _CLEARED_SECONDS = 7 * 24 * 3600
 # How long hyperfocus lasts unless stopped: long enough for a few test tasks,
 # short enough that a forgotten one doesn't keep sending work to a bad machine.
 FOCUS_SECONDS = 4 * 3600
+# A doctor that hasn't checked in this long has likely stopped.
+_STALE_SECONDS = 15 * 60
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,12 @@ def read_status(paths: Paths) -> dict[str, Any] | None:
         return json.loads(paths.status.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def is_running(status: dict[str, Any]) -> bool:
+    """Whether the doctor whose `status` this is still checks the farm."""
+    checked = float(status.get("checked") or 0)
+    return not status.get("stopped") and time.time() - checked <= _STALE_SECONDS
 
 
 def read_cleared(paths: Paths) -> dict[str, dict[str, Any]]:
