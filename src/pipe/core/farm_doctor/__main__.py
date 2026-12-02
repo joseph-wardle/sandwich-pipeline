@@ -34,6 +34,7 @@ from pipe.core.farm_doctor.checkup import Checkup, Doctor, Settings, group
 from pipe.core.farm_doctor.policy import Action
 from pipe.core.farm_doctor.records import RETRIED, JournalEntry, Paths, ServiceChange
 from pipe.core.tractor import FarmError, LoginRefused
+from pipe.core.tractor.client import forget_session, session_file
 
 log = logging.getLogger(__name__)
 
@@ -167,7 +168,7 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _schedule(paths: Paths, args: argparse.Namespace) -> None:
-    session = tractor.session_file(getpass.getuser())
+    session = session_file(getpass.getuser())
     if args.act and not (session.exists() or paths.password.exists()):
         sys.exit(
             "The doctor has no Tractor login to retry with. Run "
@@ -254,7 +255,7 @@ def _login(paths: Paths, user: str) -> None:
     if not password:
         sys.exit("No password given, so nothing was saved.")
     login.save_password(paths, password)
-    tractor.forget_session(user)
+    forget_session(user)
     client = login.client(paths, user)
     try:
         client.open()
@@ -265,7 +266,7 @@ def _login(paths: Paths, user: str) -> None:
     print(f"Logged in as {user} with the {client.how}.")
     print(
         f"The password is in {paths.password} and the session in "
-        f"{tractor.session_file(user)},"
+        f"{session_file(user)},"
     )
     print(
         "both readable only by you. The doctor uses the session until Tractor ends it."

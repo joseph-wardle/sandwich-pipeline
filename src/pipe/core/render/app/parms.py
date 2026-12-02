@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import Any
 
 from Qt import QtCore, QtWidgets
@@ -12,7 +12,9 @@ from pipe.core.render.app.departments import DepartmentPanel
 from pipe.core.render.app.form import ParmForm
 from pipe.core.render.app.scene_graph import SceneGraphPanel
 from pipe.core.render.app.session import HoudiniSession
-from pipe.core.render.app.widgets import TITLE, LogViewer, tell
+from pipe.core.render.app.shot_header import ShotHeader
+from pipe.core.render.app.log_viewer import LogViewer
+from pipe.core.render.app.widgets import TITLE, tell
 from pipe.core.render.protocol import (
     OPEN,
     PUBLISH_LIGHTING,
@@ -24,12 +26,10 @@ from pipe.core.render.protocol import (
     SET_PARM,
     Layer,
     LightingTarget,
-    Note,
     Reply,
 )
 from pipe.core.ui.publish_dialog import PublishChoice
 
-_TITLE_INSET = 16
 _BUSY_WORDS = {
     OPEN: "Opening {shot} in Houdini…",
     SET_DEPARTMENT: "Loading {shot}'s department layers…",
@@ -76,7 +76,7 @@ class ParmsTab(QtWidgets.QWidget):
         self.lighting_target: LightingTarget | None = None
         self.working = False
         self.shown: str | None = None
-        self.header = self._build_header()
+        self.header = ShotHeader(status_pill)
 
         self._scroll = QtWidgets.QScrollArea()
         self._scroll.setObjectName(theme.PARMS)
@@ -136,46 +136,6 @@ class ParmsTab(QtWidgets.QWidget):
 
         self._show_empty()
 
-    def _build_header(self) -> QtWidgets.QWidget:
-        """The shot's name, its Render status and unsaved mark, its hip, and
-        Houdini's notes about it."""
-        self._banners: list[widgets.Banner] = []
-        self._heading = QtWidgets.QLabel()
-        self._heading.setStyleSheet("QLabel { font-size: 20pt; font-weight: 700; }")
-        self._unsaved = widgets.Chip("Unsaved changes", theme.WARNING)
-        self._unsaved.setToolTip("Save (Ctrl+S) or Send keeps them in the render hip")
-        self._unsaved.hide()
-        self._hip_icon = widgets.icon_label("file", theme.DIM_TEXT, 14)
-        self._hip = QtWidgets.QLabel()
-        self._hip.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        self._hip.setWordWrap(True)
-        self._hip.setStyleSheet(f"QLabel {{ color: {theme.DIM_TEXT}; }}")
-        self._notes = QtWidgets.QWidget()
-        self._notes_layout = QtWidgets.QVBoxLayout(self._notes)
-        self._notes_layout.setContentsMargins(_TITLE_INSET, 2, _TITLE_INSET, 2)
-        self._notes_layout.setSpacing(6)
-        # Off the window's edge, so the shot reads as a title over the panels.
-        title_row = QtWidgets.QHBoxLayout()
-        title_row.setContentsMargins(_TITLE_INSET, 10, _TITLE_INSET, 0)
-        title_row.setSpacing(12)
-        title_row.addWidget(self._heading)
-        title_row.addWidget(self._status_pill, 0, QtCore.Qt.AlignVCenter)
-        title_row.addWidget(self._unsaved, 0, QtCore.Qt.AlignVCenter)
-        title_row.addStretch(1)
-        hip_row = QtWidgets.QHBoxLayout()
-        hip_row.setContentsMargins(_TITLE_INSET, 0, _TITLE_INSET, 6)
-        hip_row.setSpacing(6)
-        hip_row.addWidget(self._hip_icon, 0, QtCore.Qt.AlignTop)
-        hip_row.addWidget(self._hip, 1)
-        header = QtWidgets.QWidget()
-        header_layout = QtWidgets.QVBoxLayout(header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(4)
-        header_layout.addLayout(title_row)
-        header_layout.addLayout(hip_row)
-        header_layout.addWidget(self._notes)
-        return header
-
     def _build_busy_bar(self) -> QtWidgets.QWidget:
         """What Houdini is doing, with a Cancel button."""
         self._busy_text = QtWidgets.QLabel()
@@ -202,13 +162,13 @@ class ParmsTab(QtWidgets.QWidget):
     def open(self, code: str) -> None:
         """Open `code`'s render hip in a new Houdini."""
         self.shown = code
-        self._heading.setText(code)
+        self.header.set_title(code)
         self._close_houdini()
         self._forget_form()
         self._departments.hide()
-        self._unsaved.hide()
-        self._set_hip("")
-        self._set_notes([])
+        self.header.set_unsaved(False)
+        self.header.set_hip("")
+        self.header.set_notes([])
         self._scene_graph.show_prims([])
         self._houdini = HoudiniSession(code, self)
         self._houdini.output.connect(self._log.append)
@@ -416,9 +376,9 @@ class ParmsTab(QtWidgets.QWidget):
 
     def _show_reply(self, reply: Reply) -> None:
         if reply.hip is not None:
-            self._set_hip(_hip_text(reply))
+            self.header.set_hip(_hip_text(reply))
         if reply.notes is not None:
-            self._set_notes(reply.notes)
+            self.header.set_notes(reply.notes)
         if reply.schema is not None:
             self._show_form(reply)
         elif reply.parms is not None and self._form is not None:
@@ -481,11 +441,11 @@ class ParmsTab(QtWidgets.QWidget):
 
     def _edited(self) -> None:
         self._dirty = True
-        self._unsaved.show()
+        self.header.set_unsaved(True)
 
     def _mark_saved(self) -> None:
         self._dirty = False
-        self._unsaved.hide()
+        self.header.set_unsaved(False)
         if self._form is not None:
             self._form.mark_saved()
         self._departments.mark_saved()
@@ -501,32 +461,14 @@ class ParmsTab(QtWidgets.QWidget):
         self._dirty = False
         self.lighting_target = None
         self._layers = []
-        self._heading.setText(message)
+        self.header.set_title(message)
         self._status_pill.hide()
-        self._unsaved.hide()
-        self._set_hip("")
-        self._set_notes([])
+        self.header.set_unsaved(False)
+        self.header.set_hip("")
+        self.header.set_notes([])
         self._scene_graph.show_prims([])
         self._departments.hide()
         self._set_busy(None)
-
-    def _set_hip(self, text: str) -> None:
-        self._hip.setText(text)
-        self._hip.setVisible(bool(text))
-        self._hip_icon.setVisible(bool(text))
-
-    def _set_notes(self, notes: Sequence[Note]) -> None:
-        """Show each of Houdini's notes as its own banner."""
-        for banner in self._banners:
-            # Out of the layout now; deleted once the event loop is free.
-            banner.hide()
-            banner.deleteLater()
-        self._banners = []
-        for note in notes:
-            kind = widgets.INFO if note.changed else widgets.WARNING
-            self._banners.append(widgets.Banner(note.text, kind))
-            self._notes_layout.addWidget(self._banners[-1])
-        self._notes.setVisible(bool(notes))
 
     def _set_busy(self, text: str | None) -> None:
         busy = self.working = text is not None

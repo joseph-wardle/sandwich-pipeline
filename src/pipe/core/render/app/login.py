@@ -11,6 +11,7 @@ from Qt import QtCore, QtWidgets
 
 from pipe.core import tractor
 from pipe.core.render.app import widgets
+from pipe.core.tractor.client import Client, forget_session
 
 SECRET_TOOL = "secret-tool"
 _SERVICE = ("service", "sandwich-render-network-tractor")
@@ -110,11 +111,11 @@ class TractorLogin(QtCore.QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._client: tractor.Client | None = None
+        self._client: Client | None = None
 
     def client(
         self, parent: QtWidgets.QWidget, owners: list[str], doing: str
-    ) -> tractor.Client | None:
+    ) -> Client | None:
         """The client to use: this window's, else one for the remembered login,
         else for one asked for; None if the artist cancels."""
         if self._client is None:
@@ -123,7 +124,7 @@ class TractorLogin(QtCore.QObject):
             if login is None:
                 return None
             user, password = login
-            self._client = tractor.Client(user, lambda: password)
+            self._client = Client(user, lambda: password)
             self.changed.emit()
         return self._client
 
@@ -132,7 +133,7 @@ class TractorLogin(QtCore.QObject):
 
     def forget(self) -> None:
         if user := self.user():
-            tractor.forget_session(user)
+            forget_session(user)
         self._client = None
         _forget_remembered()
         self.changed.emit()

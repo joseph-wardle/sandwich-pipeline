@@ -1,7 +1,7 @@
 """The doctor's Tractor login, from a password file only its user can read.
 
 `python -m pipe.core.farm_doctor login` writes the file. The doctor sends the
-password only when its kept session has ended (see `tractor.Client`), and
+password only when its kept session has ended (see `tractor.client.Client`), and
 never sends one Tractor refused again until the file changes, so a password
 changed elsewhere can't lock the account by being retried every round.
 """
@@ -13,7 +13,8 @@ import os
 import stat
 
 from pipe.core.farm_doctor.records import Paths
-from pipe.core.tractor import Client, FarmError, LoginRefused
+from pipe.core.tractor import FarmError, LoginRefused
+from pipe.core.tractor.client import Client
 
 _LOGIN_COMMAND = "python -m pipe.core.farm_doctor login"
 

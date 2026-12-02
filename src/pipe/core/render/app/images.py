@@ -15,17 +15,10 @@ from pipe.core.render.app import background, icons, theme, widgets
 from pipe.core.render.app.canvas import ImageCanvas
 from pipe.core.render.app.contact_sheet import THUMB_WIDTH, ContactSheet
 from pipe.core.render.app.playback import DEFAULT_FPS, Look, Player
+from pipe.core.render.app.render_picker import RenderPicker, combo
 from pipe.core.render.frames import ChannelGroup, Thumbnail
-from pipe.core.render.protocol import shot_folder
-from pipe.core.render.versions import (
-    Product,
-    RenderLayer,
-    RenderVersion,
-    products,
-    shot_renders,
-)
+from pipe.core.render.versions import Product
 
-_DATA_ROLE = QtCore.Qt.UserRole
 _CACHED_FRAMES = 8
 _SCRUB_DELAY_MS = 120
 
@@ -33,10 +26,7 @@ log = logging.getLogger(__name__)
 
 
 class FrameViewer(QtWidgets.QWidget):
-    _layer: QtWidgets.QComboBox
-    _version: QtWidgets.QComboBox
-    _product: QtWidgets.QComboBox
-    _group: QtWidgets.QComboBox
+    _picker: RenderPicker
     _view: QtWidgets.QComboBox
     _exposure: QtWidgets.QDoubleSpinBox
     _slider: QtWidgets.QSlider
@@ -67,11 +57,12 @@ class FrameViewer(QtWidgets.QWidget):
         self._thumbs, self._wanted_sheet = None, None
         self._cache = OrderedDict()
 
-        self._layer = _combo("The render layer")
-        self._version = _combo("Newest first. 'rendering' frames are still in tmp/.")
-        self._product = _combo("The render product: a sequence of multi-channel EXRs")
-        self._group = _combo("The AOV or LPE to show. Data passes show as Raw.")
-        self._view = _combo("The show's OCIO view on sRGB - Display")
+        self._picker = RenderPicker()
+        self._picker.product_chosen.connect(self._product_chosen)
+        self._picker.group_chosen.connect(self._group_chosen)
+        self._picker.cleared.connect(self._clear)
+        self._picker.failed.connect(self._failed)
+        self._view = combo("The show's OCIO view on sRGB - Display")
         self._view.addItems(_safe_views())
         self._exposure = QtWidgets.QDoubleSpinBox()
         self._exposure.setRange(-12.0, 12.0)
@@ -80,10 +71,6 @@ class FrameViewer(QtWidgets.QWidget):
         self._exposure.setSuffix(" stops")
         self._exposure.setToolTip("Exposure in scene linear, before the view")
 
-        self._layer.currentIndexChanged.connect(self._layer_changed)
-        self._version.currentIndexChanged.connect(self._version_changed)
-        self._product.currentIndexChanged.connect(self._product_changed)
-        self._group.currentIndexChanged.connect(self._group_changed)
         self._view.currentIndexChanged.connect(lambda _: self._look_changed())
         self._exposure.valueChanged.connect(lambda _: self._look_changed())
 
@@ -142,17 +129,10 @@ class FrameViewer(QtWidgets.QWidget):
             + 8
         )
 
+        self._picker.add_menu("View", self._view)
         pick = QtWidgets.QHBoxLayout()
-        for label, widget in (
-            ("Layer", self._layer),
-            ("Version", self._version),
-            ("Product", self._product),
-            ("AOV / LPE", self._group),
-            ("View", self._view),
-        ):
-            pick.addWidget(QtWidgets.QLabel(label))
-            pick.addWidget(widget, 1)
         pick.setSpacing(6)
+        pick.addWidget(self._picker, 1)
         pick.addWidget(self._exposure)
         pick.addWidget(self._sheet_button)
         self._player = Player(self)
@@ -209,50 +189,20 @@ class FrameViewer(QtWidgets.QWidget):
         if self._shot is None:
             return
         self._cache.clear()
-        found = shot_renders(shot_folder(self._shot)).layers
-        _refill(self._layer, [(layer.name, layer) for layer in found if layer.versions])
-        if self._layer.count() == 0:
-            self._clear(f"{self._shot} has no renders yet.")
+        self._picker.read_shot(self._shot)
 
     def show_frames(self, layer: str, folder: Path | None, frame: int | None) -> None:
         """Show `layer`'s `folder`, or its newest version, at `frame`."""
-        index = self._layer.findText(layer)
-        if index < 0:
+        if not self._picker.choose(layer, folder):
             self._status.setText(
                 f"{self._shot} has no render layer {layer} on disk yet."
             )
             return
-        self._layer.setCurrentIndex(index)
-        self._layer_changed()
-        # findData can't match a Path, so it's looked for here.
-        folders = [self._version.itemData(i) for i in range(self._version.count())]
-        if folder in folders:
-            self._version.setCurrentIndex(folders.index(folder))
         # Shown once its AOVs are read, which choosing the layer started.
         if frame in self._frames:
             self._set_frame(frame)
 
-    def _layer_changed(self, *_: object) -> None:
-        layer: RenderLayer | None = self._layer.currentData()
-        found = layer.versions if layer is not None else []
-        _refill(self._version, [(_version_label(v), v.path) for v in found])
-
-    def _version_changed(self, *_: object) -> None:
-        version: Path | None = self._version.currentData()
-        try:
-            found = products(version) if version is not None else []
-        except OSError as exc:
-            self._clear(f"Could not read {version}: {exc}")
-            return
-        _refill(
-            self._product,
-            [(f"{p.name}  ({p.summary})" if p.summary else p.name, p) for p in found],
-        )
-        if not found:
-            self._clear("This version has no frames yet.")
-
-    def _product_changed(self, *_: object) -> None:
-        product: Product | None = self._product.currentData()
+    def _product_chosen(self, product: Product | None) -> None:
         self._player.pause()
         if product is None:
             return
@@ -262,25 +212,8 @@ class FrameViewer(QtWidgets.QWidget):
             widget.setRange(self._frames[0], self._frames[-1])
             widget.blockSignals(False)
         self._set_frame(self._frames[0])
-        first = product.frames[self._frames[0]]
-        background.run(
-            lambda: frames.channel_groups(first),
-            lambda groups: self._groups_read(product, groups),
-            lambda exc: self._failed(first, exc),
-        )
 
-    def _groups_read(self, product: Product, groups: list[ChannelGroup]) -> None:
-        # The artist may have chosen another product, version or shot while it read.
-        if self._product.currentData() != product:
-            return
-        previous = self._group.currentText()
-        _refill(self._group, [(g.name, g) for g in groups])
-        # Keep the AOV the artist was looking at, across versions and layers.
-        if (index := self._group.findText(previous)) >= 0:
-            self._group.setCurrentIndex(index)
-
-    def _group_changed(self, *_: object) -> None:
-        group: ChannelGroup | None = self._group.currentData()
+    def _group_chosen(self, group: ChannelGroup | None) -> None:
         if group is None:
             return
         view = frames.default_view(group)
@@ -312,8 +245,8 @@ class FrameViewer(QtWidgets.QWidget):
 
     def _sync_player(self) -> bool:
         """Hand the player the product and look on screen; False when there is none."""
-        product: Product | None = self._product.currentData()
-        group: ChannelGroup | None = self._group.currentData()
+        product = self._picker.product()
+        group = self._picker.group()
         if product is None or group is None:
             return False
         self._player.set_frames(product.frames)
@@ -385,7 +318,7 @@ class FrameViewer(QtWidgets.QWidget):
             widget.blockSignals(False)
 
     def _frame_path(self) -> Path | None:
-        product: Product | None = self._product.currentData()
+        product = self._picker.product()
         if product is None:
             return None
         # A frame missing mid-range, as in a job still rendering, shows the one before it.
@@ -396,7 +329,7 @@ class FrameViewer(QtWidgets.QWidget):
         if self._sheet_button.isChecked():
             self._load_sheet()
             return
-        group: ChannelGroup | None = self._group.currentData()
+        group = self._picker.group()
         path = self._frame_path()
         if group is None or path is None:
             return
@@ -423,7 +356,7 @@ class FrameViewer(QtWidgets.QWidget):
 
     def _shown(self, key: tuple[Path, str], pixels: np.ndarray) -> None:
         self._pixels = pixels
-        product: Product | None = self._product.currentData()
+        product = self._picker.product()
         parts = [str(key[0]), key[1]]
         if product is not None:
             frame = next(
@@ -469,17 +402,12 @@ class FrameViewer(QtWidgets.QWidget):
         self._load()
 
     def _sheet_chosen(self, name: str) -> None:
-        index = self._group.findText(name)
         self._sheet_button.setChecked(False)
-        if index >= 0:
-            self._group.setCurrentIndex(index)
-
-    def _groups(self) -> list[ChannelGroup]:
-        return [self._group.itemData(i) for i in range(self._group.count())]
+        self._picker.choose_group(name)
 
     def _load_sheet(self) -> None:
         path = self._frame_path()
-        groups = self._groups()
+        groups = self._picker.groups()
         if path is None or not groups:
             self._sheet.show_message("No frames to show.")
             return
@@ -526,7 +454,7 @@ class FrameViewer(QtWidgets.QWidget):
             return frames.display(thumb.pixels, shown, exposure)
 
         self._sheet.show_thumbnails(
-            self._thumbs[1], to_screen, self._group.currentText()
+            self._thumbs[1], to_screen, self._picker.group_name()
         )
 
     def _failed(self, path: Path, exc: Exception) -> None:
@@ -577,34 +505,6 @@ def _readout_text(x: int, y: int, values: tuple[float, ...]) -> str:
     """The pixel's scene-linear red, green, blue and alpha; "—" for no alpha."""
     shown = [f"{v:8.4f}" if v == v else "       —" for v in values]  # v != v: NaN
     return f"{x:4d},{y:4d}  R{shown[0]} G{shown[1]} B{shown[2]} A{shown[3]}"
-
-
-def _combo(tip: str) -> QtWidgets.QComboBox:
-    combo = QtWidgets.QComboBox()
-    combo.setToolTip(tip)
-    # A width not sized to its items, which would resize the tab with each shot.
-    # Short, so the row fits a small screen; the row's stretch widens it.
-    combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-    combo.setMinimumContentsLength(4)
-    return combo
-
-
-def _refill(combo: QtWidgets.QComboBox, items: list[tuple[str, object]]) -> None:
-    """Replace the items, then announce the first once, as a fresh choice."""
-    combo.blockSignals(True)
-    combo.clear()
-    for text, data in items:
-        combo.addItem(text, data)
-    combo.blockSignals(False)
-    combo.currentIndexChanged.emit(combo.currentIndex())
-
-
-def _version_label(version: RenderVersion) -> str:
-    if not version.has_frames:
-        return f"{version.name}  (no frames)"
-    if not version.is_complete:
-        return f"{version.name}  (rendering)"
-    return version.name
 
 
 def _safe_views() -> list[str]:

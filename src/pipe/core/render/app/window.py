@@ -19,7 +19,8 @@ from pipe.core.render.app.overview import OverviewPage
 from pipe.core.render.app.parms import ParmsTab
 from pipe.core.render.app.shots import ShotList, status_icon
 from pipe.core.render.app.versions_page import VersionsTab
-from pipe.core.render.app.widgets import TITLE, LogViewer, tell
+from pipe.core.render.app.log_viewer import LogViewer
+from pipe.core.render.app.widgets import TITLE, tell
 from pipe.core.render.lighters import LIGHTING_STEP
 from pipe.core.render.protocol import LIGHTING_HIP, shot_folder
 from pipe.core.render.render_status import RenderBoard, RenderStatus

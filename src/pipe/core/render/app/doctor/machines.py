@@ -4,7 +4,6 @@ or takes it off the farm."""
 
 from __future__ import annotations
 
-import getpass
 import html
 import time
 from collections import Counter
@@ -12,7 +11,6 @@ from typing import Any
 
 from Qt import QtCore, QtGui, QtWidgets
 
-from pipe.core.farm_doctor import records
 from pipe.core.farm_doctor.blades import (
     LOW_DISK_GB,
     SILENT_SECONDS,
@@ -20,20 +18,20 @@ from pipe.core.farm_doctor.blades import (
     BladeHealth,
     Failure,
 )
-from pipe.core.farm_doctor.checkup import PIN_SECONDS, Checkup
+from pipe.core.farm_doctor.checkup import Checkup
 from pipe.core.farm_doctor.diagnose import LOST
 from pipe.core.farm_doctor.records import Paths
 from pipe.core.render.app import background, theme, widgets
 from pipe.core.render.app.doctor import labs, words
 from pipe.core.render.app.doctor.lab_map import LabMapWindow
 from pipe.core.render.app.doctor.lost import LostReport, read_lost, why_lost
+from pipe.core.render.app.doctor.machine_menu import MachineMenu
 from pipe.core.render.app.doctor.tries import (
     TriesPanel,
     download_logs,
     log_request,
     machine_tries,
 )
-from pipe.core.render.app.login import shared_login
 
 _DATA_ROLE = QtCore.Qt.UserRole
 # Columns that are colored or carry tooltips.
@@ -71,9 +69,9 @@ class MachinesPane(QtWidgets.QWidget):
         off the farm; those not `admin` are warned it changes everyone's retries.
         Tractor decides, by the artist's own login, who may nimby."""
         super().__init__(parent)
-        self._paths, self._admin = paths, admin
-        self._user = getpass.getuser()
-        self._login = shared_login()
+        self._machine_menu = MachineMenu(self, paths, admin)
+        self._machine_menu.message.connect(self.message)
+        self._machine_menu.changed.connect(self.changed)
         self._checkup: Checkup | None = None
         # The machines running Windows, and those taken off the farm from here.
         self._windows: set[str] = set()
@@ -394,160 +392,14 @@ class MachinesPane(QtWidgets.QWidget):
         view = menu.addAction("View on Map")
         view.triggered.connect(lambda: self._map(item))
         menu.addSeparator()
-        self._actions(menu, health)
+        self._machine_menu.add_actions(
+            menu,
+            health,
+            bool(self._focus_until(health.blade.name)),
+            self._is_taken_off_here(health),
+            self._status,
+        )
         menu.exec_(self._table.viewport().mapToGlobal(position))
-
-    def _actions(self, menu: QtWidgets.QMenu, health: BladeHealth) -> None:
-        machine = health.blade.name
-        fresh = menu.addAction("Fresh Start")
-        fresh.setToolTip(
-            "Stop counting its failures so far, as after rebooting it: it's no "
-            "longer flagged, and retries stop avoiding it."
-        )
-        fresh.setEnabled(bool(health.failures))
-        fresh.triggered.connect(lambda: self._fresh_start(machine))
-        if self._focus_until(machine):
-            focus = menu.addAction("Stop Hyperfocus")
-            focus.triggered.connect(lambda: self._set_focus(machine, stop=True))
-        else:
-            focus = menu.addAction("Hyperfocus")
-            focus.setToolTip(
-                "Test it: while it's free, retries go to it before any other "
-                "machine, one at a time, for the next "
-                f"{records.FOCUS_SECONDS // 3600} hours."
-            )
-            focus.triggered.connect(lambda: self._set_focus(machine))
-        menu.addSeparator()
-        nimby = health.blade.nimby
-        if self._is_taken_off_here(health):
-            back = menu.addAction("Put Back on the Farm")
-            back.setToolTip("Un-nimby it, so Tractor sends it work again")
-            back.triggered.connect(lambda: self._set_nimby(health, back_on=True))
-        elif nimby:
-            busy = menu.addAction("Put Back on the Farm")
-            busy.setEnabled(False)
-            busy.setToolTip(
-                "Someone is using it, so it took itself off the farm; it goes back "
-                "on by itself when they're done."
-                if nimby.startswith("/local/")
-                else "It was taken off the farm outside the Farm Doctor, so it's left "
-                "as it is."
-            )
-        else:
-            off = menu.addAction("Take Off the Farm (Nimby)")
-            off.setToolTip("Nimby it, so Tractor sends it no new work")
-            off.triggered.connect(lambda: self._set_nimby(health, back_on=False))
-
-    def _ask(self, title: str, question: str) -> bool:
-        if not self._admin:
-            question += (
-                "\n\nThis changes where the automatic retries send everyone's "
-                "tasks, not just yours."
-            )
-        answer = QtWidgets.QMessageBox.warning(
-            self,
-            title,
-            question,
-            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
-            QtWidgets.QMessageBox.No,
-        )
-        return answer == QtWidgets.QMessageBox.Yes
-
-    def _fresh_start(self, machine: str) -> None:
-        """Give `machine` a fresh start, for the doctor and this window."""
-        if not self._ask(
-            "Fresh Start",
-            f"Give {machine} a fresh start?\n\nIts failures so far stop counting, "
-            "so it's no longer flagged and retries stop avoiding it. Use this "
-            "once it's fixed, as after rebooting it. If it fails tasks again, it "
-            "will be flagged again.",
-        ):
-            return
-        try:
-            records.clear(self._paths, machine, self._user)
-        except OSError as exc:
-            self.message.emit(f"Couldn't give {machine} a fresh start: {exc}")
-            return
-        self.message.emit(
-            f"Gave {machine} a fresh start. The doctor stops avoiding it from its "
-            "next round."
-        )
-        self.changed.emit()
-
-    def _set_focus(self, machine: str, stop: bool = False) -> None:
-        """Put `machine` in hyperfocus, or with `stop`, take it out."""
-        if not stop:
-            status = self._status
-            acting = bool(
-                status and records.is_running(status) and status.get("acting")
-            )
-            # Only the account running them can see how they run.
-            caveat = (
-                "\n\nThe automatic retries aren't retrying for real now, so "
-                "nothing is sent to it until they are."
-                if status is not None and not acting
-                else ""
-            )
-            if not self._ask(
-                "Hyperfocus",
-                f"Hyperfocus on {machine}?\n\nWhile it's free, the automatic "
-                "retries send it one task at a time, before any other machine, and "
-                "stop avoiding it, so you can see whether it still fails. It ends "
-                f"by itself in {records.FOCUS_SECONDS // 3600} hours. A task sent "
-                "to it that can't start there within "
-                f"{PIN_SECONDS // 60} minutes is freed to run anywhere.{caveat}",
-            ):
-                return
-        try:
-            records.focus(self._paths, machine, self._user, stop)
-        except OSError as exc:
-            self.message.emit(f"Couldn't change {machine}'s hyperfocus: {exc}")
-            return
-        self.message.emit(
-            f"Stopped hyperfocus on {machine}."
-            if stop
-            else f"Hyperfocus on {machine}: from the doctor's next round, retries "
-            "go to it first while it's free."
-        )
-        self.changed.emit()
-
-    def _set_nimby(self, health: BladeHealth, back_on: bool) -> None:
-        """Take the machine off the farm, or with `back_on`, put it back: only
-        one taken off from here, as `_actions` offers."""
-        machine = health.blade.name
-        if not back_on and not self._ask(
-            "Take Off the Farm",
-            f"Take {machine} off the farm?\n\nTractor nimbys it, so it gets no "
-            "new work until it's put back, from this menu.",
-        ):
-            return
-        doing = "Putting" if back_on else "Taking"
-        where = "back on" if back_on else "off"
-        client = self._login.client(self, [], f"{doing} a machine {where} the farm")
-        if client is None:
-            return
-        self.message.emit(f"{doing} {machine} {where} the farm…")
-
-        def change() -> None:
-            if back_on:
-                client.unnimby(health.blade)
-            else:
-                client.nimby(health.blade)
-            records.note_nimby(self._paths, machine, self._user, undo=back_on)
-
-        def changed(_: object) -> None:
-            self.message.emit(
-                f"Put {machine} back on the farm."
-                if back_on
-                else f"Took {machine} off the farm."
-            )
-            self.changed.emit()
-
-        background.run(change, changed, self._failed)
-
-    def _failed(self, exc: Exception) -> None:
-        self._login.forget_if_refused(exc)
-        self.message.emit(str(exc))
 
 
 def _describe(

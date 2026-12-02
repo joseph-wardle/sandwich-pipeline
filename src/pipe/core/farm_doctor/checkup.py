@@ -20,7 +20,8 @@ from pipe.core.farm_doctor.blades import BladeHealth, History
 from pipe.core.farm_doctor.diagnose import Diagnosis, diagnose
 from pipe.core.farm_doctor.policy import Action, Plan
 from pipe.core.farm_doctor.records import RETRIED, JournalEntry, Paths, ServiceChange
-from pipe.core.tractor import ERROR, Attempt, Client, FarmError, Job, Task
+from pipe.core.tractor import ERROR, Attempt, FarmError, Job, Task
+from pipe.core.tractor.client import Client
 
 log = logging.getLogger(__name__)
 

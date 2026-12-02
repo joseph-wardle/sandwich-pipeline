@@ -12,10 +12,10 @@ from collections.abc import Callable
 
 from Qt import QtCore, QtWidgets
 
-from pipe.core import tractor
 from pipe.core.render.app import background, icons, theme, widgets
 from pipe.core.render.app.login import TractorLogin
 from pipe.core.tractor import Job
+from pipe.core.tractor.client import Client
 
 # Listed in a confirmation, at most; the rest are counted.
 _LISTED = 12
@@ -166,7 +166,7 @@ class JobMenu(QtCore.QObject):
         self,
         jobs: list[Job],
         doing: str,
-        act: Callable[[tractor.Client], list[int]],
+        act: Callable[[Client], list[int]],
         said: Callable[[list[int]], str],
     ) -> None:
         owners = sorted({job.owner for job in jobs})
