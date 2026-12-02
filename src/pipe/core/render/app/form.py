@@ -7,6 +7,26 @@ from typing import Any
 
 from Qt import QtCore, QtGui, QtWidgets
 
+from pipe.core.render.app import icons
+from pipe.core.render.app.fields import (
+    FOLDER,
+    TOGGLE,
+    MENU,
+    STRING,
+    INT,
+    FLOAT,
+    LABEL,
+    SEPARATOR,
+    TABS,
+    COLLAPSIBLE,
+    MULTIPARMS,
+    INSTANCE_TOKEN,
+    PathEdit,
+    Section,
+    parsed,
+    show_expression,
+    shown,
+)
 from pipe.core.render.app.widgets import ChangeDot, dot_icon
 from pipe.core.render.app.scene_graph import (
     PrimPicker,
@@ -14,32 +34,16 @@ from pipe.core.render.app.scene_graph import (
     is_camera,
     is_light,
 )
-from pipe.core.render.protocol import EXPRESSION, LANGUAGE, ParmState, Prim
+from pipe.core.render.protocol import ParmState, Prim
 
 Entry = dict[str, Any]
 
-# Houdini's parm template and folder type names.
-FOLDER = "Folder"
-TOGGLE = "Toggle"
-MENU = "Menu"
-STRING = "String"
-INT = "Int"
-FLOAT = "Float"
-LABEL = "Label"
-SEPARATOR = "Separator"
-TABS = ("Tabs", "RadioButtons")
-COLLAPSIBLE = "Collapsible"
-MULTIPARMS = ("MultiparmBlock", "ScrollingMultiparmBlock", "TabbedMultiparmBlock")
-HSCRIPT = "Hscript"
-# Multiparm children name their instance with this, e.g. `lpename_#`.
-INSTANCE_TOKEN = "#"
 # Buttons are left out: the window has its own Send.
 _DRAWN = (TOGGLE, MENU, STRING, INT, FLOAT, LABEL, SEPARATOR)
 
 LABEL_WIDTH = 170
 NUMBER_WIDTH = 90
 _BLANK_LOOK = "blank"
-_EXPRESSION_STYLE = "QLineEdit { background-color: #2d4a32; }"
 _NOTE_STYLE = "QLabel { background-color: palette(alternate-base); border-radius: 4px; padding: 8px; }"
 
 # Parms the asset doesn't tag as prim paths, but which name prims of one kind:
@@ -54,10 +58,18 @@ SetFlag = Callable[[bool], None]
 
 
 class ParmForm(QtWidgets.QWidget):
-    """The parms of `schema`. `edited` and `instance_removed` ask Houdini for a change."""
+    """The parms of `schema`. `edited`, `instance_removed` and `reverted` ask
+    Houdini for a change.
+
+    Right-clicking a row reverts its parms to their defaults; a section's
+    header, a tab's page or a multiparm, everything in it; and anywhere, the
+    whole form, after asking.
+    """
 
     edited = QtCore.Signal(str, object)
     instance_removed = QtCore.Signal(str, int)
+    # Parm tuple names to put back to their defaults.
+    reverted = QtCore.Signal(list)
 
     _schema: list[Entry]
     _parms: dict[str, ParmState]
@@ -128,6 +140,8 @@ class ParmForm(QtWidgets.QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         self._add_entries(self._schema, layout, "")
         layout.addStretch(1)
+        # Anywhere no row, section or tab answers a right-click itself.
+        self._revert_menu(self._body, set(), "")
         self.layout().addWidget(self._body)
         self._refresh()
 
@@ -213,6 +227,15 @@ class ParmForm(QtWidgets.QWidget):
         self._flag(
             _instanced(named["name"], instance), title.setEnabled, row.setVisible
         )
+        names = {
+            _instanced(e["name"], instance)
+            for e in entries
+            if e["type"] not in (LABEL, SEPARATOR)
+        }
+        label = named["label"] or entries[0]["label"]
+        self._revert_menu(row, names, label)
+        for edit in row.findChildren(QtWidgets.QLineEdit):
+            self._revert_menu(edit, names, label, edit)
         return row
 
     def _field(self, entry: Entry, name: str, tooltip: str) -> QtWidgets.QWidget:
@@ -257,7 +280,7 @@ class ParmForm(QtWidgets.QWidget):
         picker = self._picker_for(entry) if is_text else None
         edits: list[QtWidgets.QLineEdit] = []
         for _ in range(entry["size"]):
-            edit = _PathEdit() if picker is not None else QtWidgets.QLineEdit()
+            edit = PathEdit() if picker is not None else QtWidgets.QLineEdit()
             if is_text:
                 edit.setMinimumWidth(320)
             else:
@@ -277,8 +300,8 @@ class ParmForm(QtWidgets.QWidget):
             for edit, value, result in zip(edits, state.value, state.evaluated):
                 # Not over what the artist is typing.
                 if not edit.isModified():
-                    edit.setText(_shown(value))
-                _style(edit, value, result, tooltip)
+                    edit.setText(shown(value))
+                show_expression(edit, value, result, tooltip)
 
         self._show(name, show)
         return holder
@@ -298,12 +321,13 @@ class ParmForm(QtWidgets.QWidget):
                 return body
             box = QtWidgets.QGroupBox(entry["label"])
             QtWidgets.QVBoxLayout(box).addWidget(body)
+            self._revert_menu(box, set(inside), entry["label"], ask=True)
             self._flag(key, body.setEnabled, box.setVisible)
             return box
 
         toggle = _instanced(entry["header_toggle"], instance)
         on = toggle in self._parms and bool(self.evaluated(toggle)[0])
-        section = _Section(entry["label"], self._state.get(key, on))
+        section = Section(entry["label"], self._state.get(key, on))
         section.expandedChanged.connect(
             lambda open_: self._state.__setitem__(key, open_)
         )
@@ -312,6 +336,9 @@ class ParmForm(QtWidgets.QWidget):
             box.clicked.connect(lambda checked: self.edited.emit(toggle, [checked]))
             self._show(toggle, lambda state: box.setChecked(bool(state.evaluated[0])))
         section.set_body(body)
+        self._revert_menu(
+            section.bar, inside | {toggle} - {""}, entry["label"], ask=True
+        )
         # Its dot shows changes to parms hidden while it's closed.
         self._mark(inside | {toggle} - {""}, section.set_changed)
         self._flag(key, body.setEnabled, section.setVisible)
@@ -329,6 +356,7 @@ class ParmForm(QtWidgets.QWidget):
             self._add_entries(entry["children"], QtWidgets.QVBoxLayout(page), instance)
             self._scopes.pop()
             tabs.addTab(page, entry["label"])
+            self._revert_menu(page, set(inside), entry["label"], ask=True)
             self._mark(
                 inside,
                 lambda changed, p=position: tabs.setTabIcon(
@@ -389,7 +417,73 @@ class ParmForm(QtWidgets.QWidget):
             row.addWidget(remove, 0, QtCore.Qt.AlignTop)
             layout.addWidget(frame)
         self._flag(name, box.setEnabled, box.setVisible)
+        # Its default count, which removes the instances added.
+        self._revert_menu(box, {name}, entry["label"], ask=True)
         return box
+
+    # ---- reverting -----------------------------------------------------
+
+    def _revert_menu(
+        self,
+        widget: QtWidgets.QWidget,
+        names: set[str],
+        label: str,
+        edit: QtWidgets.QLineEdit | None = None,
+        ask: bool = False,
+    ) -> None:
+        """Right-clicking `widget` offers to revert `names`, called `label`,
+        asking first when `ask`, and the whole form, always asking; a text
+        field keeps its own cut, copy and paste above."""
+
+        def show(position: QtCore.QPoint) -> None:
+            menu = edit.createStandardContextMenu() if edit else QtWidgets.QMenu(self)
+            if edit is not None:
+                menu.addSeparator()
+            menu.setToolTipsVisible(True)
+            these = sorted(n for n in names if n in self._parms)
+            if these:
+                plural = "s" if ask else ""
+                action = menu.addAction(
+                    icons.get("retry"),
+                    f"Revert {label or 'Parameter'} to Default{plural}"
+                    + ("…" if ask else ""),
+                )
+                action.setToolTip(
+                    "Put these parameters back to the Render Network's defaults. "
+                    "Nothing is saved until you Save or Send."
+                )
+                action.triggered.connect(lambda: self._revert(these, label, ask))
+            every = menu.addAction(
+                icons.get("retry"), "Revert All Parameters to Defaults…"
+            )
+            every.triggered.connect(
+                lambda: self._revert(sorted(self._drawn()), "", True)
+            )
+            menu.exec_(widget.mapToGlobal(position))
+            menu.deleteLater()
+
+        widget.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        widget.customContextMenuRequested.connect(show)
+
+    def _revert(self, names: list[str], label: str, ask: bool) -> None:
+        # A row is one click to put back; a section or the form asks first.
+        if ask:
+            what = f"every parameter in {label}" if label else "every parameter"
+            answer = QtWidgets.QMessageBox.question(
+                self,
+                "Revert to Defaults",
+                f"Put {what} ({len(names)}) back to the Render Network's defaults?\n\n"
+                "Nothing is saved until you Save or Send, and Reload drops the change.",
+            )
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+        self.reverted.emit(names)
+
+    def _drawn(self) -> set[str]:
+        """Every parm the form shows, header toggles and multiparm counts included."""
+        return {
+            name for names, _ in self._marks for name in names if name in self._parms
+        }
 
     # ---- editing -------------------------------------------------------
 
@@ -400,13 +494,13 @@ class ParmForm(QtWidgets.QWidget):
         value = list(current)
         for index, edit in enumerate(edits):
             edit.setModified(False)
-            if edit.text() != _shown(current[index]):
-                value[index] = _parsed(edit.text(), entry["type"], current[index])
+            if edit.text() != shown(current[index]):
+                value[index] = parsed(edit.text(), entry["type"], current[index])
         if value != current:
             self.edited.emit(name, value)
         else:
             for edit, old in zip(edits, current):
-                edit.setText(_shown(old))
+                edit.setText(shown(old))
 
     def _pick(
         self,
@@ -470,89 +564,6 @@ class ParmForm(QtWidgets.QWidget):
             set_changed(not names.isdisjoint(changed))
 
 
-class _PathEdit(QtWidgets.QLineEdit):
-    """A prim path field. Prims dragged from the scene graph are added after
-    the paths already in it, rather than into the middle of one."""
-
-    # Qt names the parameter arg__1, which an override must match.
-    def dropEvent(self, arg__1: QtGui.QDropEvent) -> None:  # noqa: N802 (Qt's name)
-        event = arg__1
-        dropped = event.mimeData().text().split()
-        if not dropped:
-            return
-        present = self.text().split()
-        self.setText(" ".join(present + [p for p in dropped if p not in present]))
-        event.acceptProposedAction()
-        self.setModified(True)
-        self.editingFinished.emit()
-
-
-class _Section(QtWidgets.QWidget):
-    """A collapsible folder: an arrow, an optional header toggle, and its parms."""
-
-    expandedChanged = QtCore.Signal(bool)
-
-    _arrow: QtWidgets.QToolButton
-    _header: QtWidgets.QHBoxLayout
-    _body: QtWidgets.QWidget | None
-    _dot: ChangeDot
-
-    def __init__(self, title: str, expanded: bool) -> None:
-        super().__init__()
-        self._body = None
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 2, 0, 2)
-        layout.setSpacing(0)
-
-        bar = QtWidgets.QFrame()
-        bar.setObjectName("sectionBar")
-        bar.setStyleSheet(
-            "#sectionBar { background-color: palette(button); border-radius: 3px; }"
-        )
-        self._header = QtWidgets.QHBoxLayout(bar)
-        self._header.setContentsMargins(4, 2, 4, 2)
-        self._arrow = QtWidgets.QToolButton()
-        self._arrow.setText(title)
-        self._arrow.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self._arrow.setAutoRaise(True)
-        self._arrow.setCheckable(True)
-        self._arrow.setChecked(expanded)
-        self._arrow.setStyleSheet("QToolButton { font-weight: bold; border: none; }")
-        self._arrow.toggled.connect(self._expand)
-        self._dot = ChangeDot()
-        self._header.addWidget(self._dot)
-        self._header.addWidget(self._arrow)
-        self._header.addStretch(1)
-        layout.addWidget(bar)
-        self._set_arrow(expanded)
-
-    def add_toggle(self) -> QtWidgets.QCheckBox:
-        box = QtWidgets.QCheckBox()
-        # After the dot, before the title.
-        self._header.insertWidget(1, box)
-        return box
-
-    def set_changed(self, changed: bool) -> None:
-        self._dot.set_changed(changed)
-
-    def set_body(self, body: QtWidgets.QWidget) -> None:
-        self._body = body
-        body.setContentsMargins(16, 0, 0, 0)
-        self.layout().addWidget(body)
-        body.setVisible(self._arrow.isChecked())
-
-    def _expand(self, expanded: bool) -> None:
-        self._set_arrow(expanded)
-        if self._body is not None:
-            self._body.setVisible(expanded)
-        self.expandedChanged.emit(expanded)
-
-    def _set_arrow(self, expanded: bool) -> None:
-        self._arrow.setArrowType(
-            QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow
-        )
-
-
 def _is_tabs(entry: Entry) -> bool:
     return entry["type"] == FOLDER and entry["folder_type"] in TABS
 
@@ -594,43 +605,3 @@ def _tooltip(entry: Entry, instance: str) -> str:
         if entry["help"]
         else f"Parameter: {name}"
     )
-
-
-def _shown(value: Any) -> str:
-    if isinstance(value, dict):
-        return str(value[EXPRESSION])
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, float):
-        return f"{value:.10g}"
-    return str(value)
-
-
-def _parsed(text: str, kind: str, old: Any) -> Any:
-    """`text` as the parm's value: a number, else an HScript expression."""
-    if kind == STRING:
-        return text
-    text = text.strip()
-    if not text:
-        return old
-    try:
-        number = float(text)
-    except ValueError:
-        return {EXPRESSION: text, LANGUAGE: HSCRIPT}
-    return int(round(number)) if kind == INT else number
-
-
-def _style(edit: QtWidgets.QLineEdit, value: Any, result: Any, tooltip: str) -> None:
-    """Green for an expression, which a Python one makes read-only."""
-    is_expression = isinstance(value, dict)
-    is_python = is_expression and value[LANGUAGE] != HSCRIPT
-    edit.setStyleSheet(_EXPRESSION_STYLE if is_expression else "")
-    edit.setReadOnly(is_python)
-    if is_python:
-        edit.setToolTip("A Python expression drives this. Change it in Houdini.")
-    elif is_expression:
-        edit.setToolTip(
-            f"{_shown(value)} = {_shown(result)}\nType a value to replace the expression."
-        )
-    else:
-        edit.setToolTip(tooltip)

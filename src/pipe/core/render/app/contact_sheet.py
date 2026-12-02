@@ -8,13 +8,14 @@ from collections.abc import Callable, Sequence
 import numpy as np
 from Qt import QtCore, QtGui, QtWidgets
 
+from pipe.core.render.app import theme
 from pipe.core.render.frames import Thumbnail
 
 # How wide each picture is read and drawn.
 THUMB_WIDTH = 256
 _THUMB = QtCore.QSize(THUMB_WIDTH, 144)
-_BACKGROUND = QtGui.QColor("#141517")
-_X = QtGui.QColor("#e03c3c")
+_BACKGROUND = QtGui.QColor(theme.BASE)
+_X = QtGui.QColor(theme.DANGER_COLOR)
 _DATA_ROLE = QtCore.Qt.UserRole
 
 
@@ -115,5 +116,5 @@ def _crossed() -> QtGui.QPixmap:
 
 def _blank() -> QtGui.QPixmap:
     canvas = QtGui.QPixmap(_THUMB)
-    canvas.fill(QtGui.QColor("#202124"))
+    canvas.fill(QtGui.QColor(theme.WINDOW))
     return canvas

@@ -1,4 +1,4 @@
-"""The Tractor login that retrying and archiving need"""
+"""The window's Tractor login, which changing jobs and machines needs."""
 
 from __future__ import annotations
 
@@ -9,26 +9,29 @@ import subprocess
 
 from Qt import QtCore, QtWidgets
 
+from pipe.core import tractor
+from pipe.core.render.app import widgets
+from pipe.core.tractor.client import Client, forget_session
+
 SECRET_TOOL = "secret-tool"
 _SERVICE = ("service", "sandwich-render-network-tractor")
-_LABEL = "Tractor login (Sandwich Renderer)"
-_SETTINGS = ("SandwichKwonDo", "RenderNetwork")
+_LABEL = "Tractor login (Rancher)"
 _USER_KEY = "tractor/user"
 _TIMEOUT_SECONDS = 60
 
 log = logging.getLogger(__name__)
 
 
-def load() -> tuple[str, str] | None:
+def _load() -> tuple[str, str] | None:
     """The remembered (user, password), or None when there is none to use."""
-    user = str(QtCore.QSettings(*_SETTINGS).value(_USER_KEY, "") or "")
+    user = str(widgets.settings().value(_USER_KEY, "") or "")
     if not user:
         return None
     password = _secret_tool("lookup", *_SERVICE, "user", user)
     return (user, password) if password else None
 
 
-def save(user: str, password: str) -> bool:
+def _save(user: str, password: str) -> bool:
     """Remember the login; False when there is no keyring to keep it in."""
     if (
         _secret_tool(
@@ -37,20 +40,19 @@ def save(user: str, password: str) -> bool:
         is None
     ):
         return False
-    QtCore.QSettings(*_SETTINGS).setValue(_USER_KEY, user)
+    widgets.settings().setValue(_USER_KEY, user)
     return True
 
 
-def forget() -> None:
-    """Remove the remembered login, such as one Tractor refused."""
-    settings = QtCore.QSettings(*_SETTINGS)
+def _forget_remembered() -> None:
+    settings = widgets.settings()
     if user := str(settings.value(_USER_KEY, "") or ""):
         _secret_tool("clear", *_SERVICE, "user", user)
     settings.remove(_USER_KEY)
 
 
 def remembered_user() -> str:
-    return str(QtCore.QSettings(*_SETTINGS).value(_USER_KEY, "") or "")
+    return str(widgets.settings().value(_USER_KEY, "") or "")
 
 
 class LoginDialog(QtWidgets.QDialog):
@@ -73,6 +75,8 @@ class LoginDialog(QtWidgets.QDialog):
         note = QtWidgets.QLabel(
             f"{doing} needs the Tractor login of the jobs' owner ({', '.join(owners)}) "
             "or of a Tractor administrator."
+            if owners
+            else f"{doing} needs your Tractor login."
         )
         note.setWordWrap(True)
         form = QtWidgets.QFormLayout()
@@ -95,6 +99,74 @@ class LoginDialog(QtWidgets.QDialog):
 
     def remember(self) -> bool:
         return self._remember.isChecked()
+
+
+class TractorLogin(QtCore.QObject):
+    """The Tractor login for changing jobs and machines, kept while the window
+    is open. `changed` follows a login given, forgotten or refused; `note` says
+    something the artist should know about it."""
+
+    changed = QtCore.Signal()
+    note = QtCore.Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._client: Client | None = None
+
+    def client(
+        self, parent: QtWidgets.QWidget, owners: list[str], doing: str
+    ) -> Client | None:
+        """The client to use: this window's, else one for the remembered login,
+        else for one asked for; None if the artist cancels."""
+        if self._client is None:
+            # Read only when needed: the keyring may ask to be unlocked.
+            login = _load() or self._ask(parent, owners, doing)
+            if login is None:
+                return None
+            user, password = login
+            self._client = Client(user, lambda: password)
+            self.changed.emit()
+        return self._client
+
+    def user(self) -> str | None:
+        return self._client.user if self._client else remembered_user()
+
+    def forget(self) -> None:
+        if user := self.user():
+            forget_session(user)
+        self._client = None
+        _forget_remembered()
+        self.changed.emit()
+
+    def forget_if_refused(self, exc: Exception) -> None:
+        """After Tractor refused the password, ask again next time rather than
+        repeat it, which also drops a remembered one, as after a password change."""
+        if isinstance(exc, tractor.LoginRefused):
+            self.forget()
+
+    def _ask(
+        self, parent: QtWidgets.QWidget, owners: list[str], doing: str
+    ) -> tuple[str, str] | None:
+        dialog = LoginDialog(parent, owners, doing)
+        if not dialog.exec_():
+            return None
+        login = dialog.login()
+        if dialog.remember() and not _save(*login):
+            self.note.emit(
+                "No keyring on this computer, so the login lasts until the window closes"
+            )
+        return login
+
+
+_SHARED: TractorLogin | None = None
+
+
+def shared_login() -> TractorLogin:
+    """The window's one Tractor login, shared by every tab that needs it."""
+    global _SHARED
+    if _SHARED is None:
+        _SHARED = TractorLogin()
+    return _SHARED
 
 
 def _secret_tool(*args: str, stdin: str | None = None) -> str | None:
