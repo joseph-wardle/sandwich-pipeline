@@ -25,6 +25,7 @@ from pipe.core.playblast import (
 )
 from pipe.core.shotgrid import ShotGridError
 from pipe.core.ui import FAIL_STYLE, DialogButtons, set_tab_available
+from pipe.dcc.houdini.playblast.playblaster import viewport_color_scheme
 
 if TYPE_CHECKING:
     from pipe.core.shotgrid import Shot, ShotGrid
@@ -40,6 +41,13 @@ EDIT_DEPARTMENT = "fx"
 _SHOT_TAB_TIP = "Uses this file's shot camera and the ShotGrid cut range."
 _NO_SHOT_CONTEXT_TIP = "This .hip file is not in a shot. Use Custom Playblast instead."
 
+_BACKGROUNDS = (
+    ("Dark", hou.viewportColorScheme.Dark),
+    ("Light", hou.viewportColorScheme.Light),
+    ("Grey", hou.viewportColorScheme.Grey),
+    ("Dark Grey", hou.viewportColorScheme.DarkGrey),  # ty: ignore[unresolved-attribute]
+)
+
 
 class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
     SHOT_TAB_INDEX = 0
@@ -50,6 +58,7 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
     # Key for the viewer's per-tool destination-toggle memory.
     SETTINGS_KEY = "houdini_shot"
 
+    _background: QtWidgets.QComboBox
     _conn: ShotGrid
     _custom_camera: QtWidgets.QComboBox
     _custom_in: QtWidgets.QSpinBox
@@ -115,6 +124,10 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
         return camera_token
 
     @property
+    def color_scheme(self) -> hou.EnumValue:
+        return _BACKGROUNDS[self._background.currentIndex()][1]
+
+    @property
     def custom_shot_code(self) -> str:
         scene_stem = self._scene_stem()
         if scene_stem:
@@ -129,6 +142,7 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
         self._main_layout = QtWidgets.QVBoxLayout(self)
         self._build_header_section()
         self._build_source_section()
+        self._build_background_row()
         self._build_buttons()
 
     def _wire_ui_signals(self) -> None:
@@ -165,6 +179,29 @@ class HPlayblastDialog(QtWidgets.QDialog, DialogButtons):
         source_layout.addWidget(self._validation_label)
 
         self._main_layout.addWidget(source_group)
+
+    def _build_background_row(self) -> None:
+        self._background = QtWidgets.QComboBox()
+        for label, _scheme in _BACKGROUNDS:
+            self._background.addItem(label)
+        self._background.setCurrentIndex(self._current_background_index())
+        self._background.setToolTip(
+            "Viewport color scheme for this playblast only. "
+            "Your viewport goes back to its own afterwards."
+        )
+
+        row = QtWidgets.QFormLayout()
+        row.addRow("Background", self._background)
+        self._main_layout.addLayout(row)
+
+    @staticmethod
+    def _current_background_index() -> int:
+        try:
+            current = viewport_color_scheme()
+        except RuntimeError:
+            return 0
+        schemes = [scheme for _label, scheme in _BACKGROUNDS]
+        return schemes.index(current) if current in schemes else 0
 
     def _build_source_tabs(self) -> QtWidgets.QTabWidget:
         source_tabs = QtWidgets.QTabWidget()
