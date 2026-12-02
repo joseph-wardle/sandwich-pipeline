@@ -129,7 +129,6 @@ class DoctorPage(QtWidgets.QWidget):
     # The machines running Windows when the farm was last read.
     _windows: set[str]
     _busy: bool
-    # The artist set "Steer retries" themselves, so it no longer follows the doctor.
     # The running doctor's last status, if any.
     _doctor_state: dict[str, Any] | None
     _scope_chosen: bool
@@ -495,7 +494,7 @@ class DoctorPage(QtWidgets.QWidget):
     def _plans(self) -> list[Plan]:
         if self._checkup is None:
             return []
-        plans = self._checkup.plans(steer=True)
+        plans = self._checkup.plans()
         if self._mine.isChecked():
             plans = [p for p in plans if p.diagnosis.job.owner == self._user]
         if self._production.isChecked():

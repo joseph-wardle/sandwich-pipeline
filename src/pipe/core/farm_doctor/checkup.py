@@ -1,10 +1,9 @@
 """One look at the farm, and what the doctor does about it.
 
-`Doctor.check` reads every errored task of the production's jobs, or of
-every job on the farm, diagnoses
-each from its log, and rates every blade. It only reads, so the Sandwich
-Renderer window runs it too. `Doctor.treat` carries out the plans, as only the
-headless doctor does by itself.
+`Doctor.check` reads every errored task of the production's jobs, or of every
+job on the farm, diagnoses each from its log, and rates every blade. It only
+reads, so the Sandwich Renderer window runs it too. `Doctor.treat` carries out
+the plans, as only the headless doctor does by itself.
 """
 
 from __future__ import annotations
@@ -62,10 +61,10 @@ class Checkup:
     def suspects(self) -> set[str]:
         return {health.blade.name for health in self.blades if health.suspect}
 
-    def plans(self, steer: bool) -> list[Plan]:
+    def plans(self) -> list[Plan]:
         suspects = self.suspects
         return [
-            policy.plan(d, suspects, self.when, steer, self.cleared, self.focused)
+            policy.plan(d, suspects, self.when, self.cleared, self.focused)
             for d in self.diagnoses
         ]
 
@@ -111,9 +110,6 @@ def group(plans: list[Plan]) -> list[Problem]:
 class Settings:
     # Retry for real; otherwise only note what it would do.
     acting: bool = False
-    # Keep retries off blades that failed them, and give memory to those that
-    # ran out (`policy.steered`).
-    steer: bool = True
     # Only these artists' jobs, or everyone's when None.
     owners: frozenset[str] | None = None
     max_retries: int = MAX_RETRIES_PER_ROUND
@@ -219,7 +215,7 @@ class Doctor:
         """
         due = [
             p
-            for p in checkup.plans(settings.steer)
+            for p in checkup.plans()
             if p.action is Action.RETRY
             and (settings.owners is None or p.diagnosis.job.owner in settings.owners)
             and not self._recently_handled(p, checkup.when, settings.acting)
@@ -228,11 +224,10 @@ class Doctor:
         due = due[: settings.max_retries]
         entries: list[dict[str, Any]] = []
         pins: list[dict[str, Any]] = []
-        if settings.steer:
-            entries, pins = self._free_pins(checkup, settings, client, paths)
-            due = self._pin(due, checkup, settings, pins)
+        entries, pins = self._free_pins(checkup, settings, client, paths)
+        due = self._pin(due, checkup, settings, pins)
         entries += self.retry(due, settings, client, paths, checkup.when)
-        if settings.steer and settings.acting:
+        if settings.acting:
             pins += [
                 {
                     "jid": e["jid"],
@@ -259,7 +254,7 @@ class Doctor:
         waiting = sorted(
             (
                 p
-                for p in checkup.plans(settings.steer)
+                for p in checkup.plans()
                 if p.action is Action.WAIT
                 and (
                     settings.owners is None or p.diagnosis.job.owner in settings.owners

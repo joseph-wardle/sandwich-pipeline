@@ -158,18 +158,12 @@ def read_status(paths: Paths) -> dict[str, Any] | None:
 
 
 def read_cleared(paths: Paths) -> dict[str, dict[str, Any]]:
-    """The machines given a fresh start, each with "when" and "by": those in
-    the shared folder, and any the doctor's own folder kept from before it."""
-    found: dict[str, dict[str, Any]] = {}
-    for path in dict.fromkeys((paths.state / "cleared.json", paths.cleared)):
-        for machine, entry in _read_json(path).items():
-            if not (
-                isinstance(entry, dict) and isinstance(entry.get("when"), int | float)
-            ):
-                continue
-            if machine not in found or entry["when"] > found[machine]["when"]:
-                found[machine] = entry
-    return found
+    """The machines given a fresh start, each with "when" and "by"."""
+    return {
+        machine: entry
+        for machine, entry in _read_json(paths.cleared).items()
+        if isinstance(entry, dict) and isinstance(entry.get("when"), int | float)
+    }
 
 
 def cleared_since(paths: Paths) -> dict[str, float]:
@@ -189,15 +183,6 @@ def clear(paths: Paths, machine: str, by: str, undo: bool = False) -> None:
     if not undo:
         cleared[machine] = {"when": now, "by": by}
     _write_json(paths, paths.cleared, cleared)
-    own = paths.state / "cleared.json"
-    if own != paths.cleared and machine in _read_json(own):
-        # Kept from before the shared folder; dropped, so an undo holds.
-        try:
-            _write_json(
-                paths, own, {m: e for m, e in _read_json(own).items() if m != machine}
-            )
-        except OSError:
-            log.warning("Could not drop %s from %s", machine, own)
 
 
 def read_focus(paths: Paths) -> dict[str, dict[str, Any]]:

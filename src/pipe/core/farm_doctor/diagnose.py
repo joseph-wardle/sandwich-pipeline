@@ -306,11 +306,6 @@ class Diagnosis:
             f.attempt.blade for f in self.findings if f.signature == signature
         )
 
-    @property
-    def blamed_blades(self) -> tuple[str, ...]:
-        """The blades whose fault its failures were, latest last."""
-        return _distinct(f.attempt.blade for f in self.findings if f.cause.blames_blade)
-
 
 def classify(attempt: Attempt, exit_code: int | None) -> Finding:
     """What failed `attempt`, which exited with `exit_code`, None when cut off."""

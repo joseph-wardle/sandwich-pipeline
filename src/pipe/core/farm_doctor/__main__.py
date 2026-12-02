@@ -151,8 +151,6 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="retry for real, rather than only noting what it would",
     )
-    # Steering is always on now; accepted so older cron lines still run.
-    parser.add_argument("--steer", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--all-jobs",
         action="store_true",
@@ -221,9 +219,8 @@ def _run(
         started = time.time()
         stop = _stop_on_signal()
         log.info(
-            "The farm doctor is %s%s%s%s",
+            "The farm doctor is %s%s%s",
             "retrying for real" if settings.acting else "watching only",
-            ", steering retries" if settings.steer else "",
             ", for every job on the farm" if all_jobs else "",
             f", for {', '.join(sorted(settings.owners))}" if settings.owners else "",
         )
@@ -350,7 +347,6 @@ def _status_base(settings: Settings, started: float) -> dict[str, Any]:
         "user": getpass.getuser(),
         "started": started,
         "acting": settings.acting,
-        "steering": settings.steer,
         "owners": sorted(settings.owners) if settings.owners else None,
     }
 
@@ -358,7 +354,7 @@ def _status_base(settings: Settings, started: float) -> dict[str, Any]:
 def _round_status(
     checkup: Checkup, settings: Settings, entries: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    plans = checkup.plans(settings.steer)
+    plans = checkup.plans()
     count = {action: sum(1 for p in plans if p.action is action) for action in Action}
     return {
         "checked": checkup.when,
@@ -375,7 +371,7 @@ def _round_status(
 
 
 def _print_checkup(checkup: Checkup, out: TextIO) -> None:
-    plans = checkup.plans(steer=True)
+    plans = checkup.plans()
     out.write(
         f"{len(checkup.jobs)} unfinished jobs, {len(checkup.diagnoses)} errored tasks\n\n"
     )

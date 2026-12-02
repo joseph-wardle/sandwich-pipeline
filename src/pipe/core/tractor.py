@@ -133,8 +133,6 @@ class Task:
     # How far along it is, 0 to 100: done is 100, and one that hasn't started
     # or that errored has none.
     percent: int | None = None
-    # The ids of the commands it runs, which changing a command needs.
-    cids: tuple[int, ...] = ()
 
     @property
     def seconds(self) -> float | None:
@@ -191,7 +189,6 @@ class Blade:
     free_disk_gb: float
     cpus: int
     gpu: str
-    slots: int
     running: int
     # When it last reported, in seconds since the epoch.
     heartbeat: float | None
@@ -641,7 +638,6 @@ def _task(data: dict[str, Any]) -> Task:
         started=data.get("activetime"),
         finished=data.get("statetime"),
         percent=int(progress) if progress.isdigit() else None,
-        cids=tuple(int(cid) for cid in data.get("cids") or []),
     )
 
 
@@ -667,7 +663,6 @@ def _blade(data: dict[str, Any]) -> Blade:
         free_disk_gb=float(data.get("disk") or 0.0),
         cpus=int(data.get("ncpu") or 0),
         gpu=str(data.get("gpulabel") or ""),
-        slots=int(data.get("ns") or 0),
         # The engine's count, which keeps commands it lost track of; the
         # tasks of running jobs say what really runs (`Checkup.rendering`).
         running=int(data.get("numcmd") or 0),

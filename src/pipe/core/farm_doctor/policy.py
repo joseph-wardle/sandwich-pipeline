@@ -84,18 +84,16 @@ def plan(
     diagnosis: Diagnosis,
     suspects: set[str],
     now: float,
-    steer: bool,
-    cleared: Mapping[str, float] | None = None,
-    focused: Collection[str] = (),
+    cleared: Mapping[str, float],
+    focused: Collection[str],
 ) -> Plan:
     """What to do about the errored task `diagnosis` describes.
 
     `suspects` are blades whose failures suggest work should stay off them.
-    Without `steer`, retries go to any blade, as Tractor chooses. A blade in
-    `cleared` was given a fresh start then, and only its failures since count.
+    A blade in `cleared` was given a fresh start then, and only its failures
+    since count.
     Blades in hyperfocus, `focused`, are never avoided: they're being tested.
     """
-    cleared = cleared or {}
     job = diagnosis.job
     if diagnosis.verdict is Verdict.PERSON:
         return Plan(diagnosis, Action.HOLD, diagnosis.why)
@@ -105,27 +103,22 @@ def plan(
     last = diagnosis.latest.attempt
     ended = last.ended or diagnosis.task.finished or last.started
     wait = max(_WAITS[min(diagnosis.attempts, len(_WAITS)) - 1], cause.cooldown)
-    avoid: tuple[str, ...] = ()
-    needs_memory = False
-    forgiven: tuple[str, ...] = ()
-    if steer:
-        blamed = (
-            f.attempt.blade
-            for f in diagnosis.findings
-            if f.cause.blames_blade
-            and (f.attempt.ended or f.attempt.started)
-            >= cleared.get(f.attempt.blade, 0.0)
-        )
-        avoid = tuple(
-            b
-            for b in (*sorted(suspects), *blamed)
-            if _HOSTNAME.match(b) and b not in focused
-        )
-        avoid = tuple(dict.fromkeys(avoid))[-MAX_AVOIDED:]
-        needs_memory = cause is OUT_OF_MEMORY
-        forgiven = tuple(sorted((set(cleared) | set(focused)) - set(avoid)))
+    blamed = (
+        f.attempt.blade
+        for f in diagnosis.findings
+        if f.cause.blames_blade
+        and (f.attempt.ended or f.attempt.started) >= cleared.get(f.attempt.blade, 0.0)
+    )
+    avoid = tuple(
+        b
+        for b in (*sorted(suspects), *blamed)
+        if _HOSTNAME.match(b) and b not in focused
+    )
+    avoid = tuple(dict.fromkeys(avoid))[-MAX_AVOIDED:]
+    needs_memory = cause is OUT_OF_MEMORY
+    forgiven = tuple(sorted((set(cleared) | set(focused)) - set(avoid)))
     retry_at = ended + wait
-    where = _where(avoid, needs_memory, steer)
+    where = _where(avoid, needs_memory)
     if now < retry_at:
         return Plan(
             diagnosis,
@@ -222,9 +215,7 @@ def _terms(
     return blades, max(memories) if memories else None, pins[-1] if pins else None
 
 
-def _where(avoid: tuple[str, ...], needs_memory: bool, steer: bool) -> str:
-    if not steer:
-        return "on any blade"
+def _where(avoid: tuple[str, ...], needs_memory: bool) -> str:
     parts = []
     if avoid:
         shown = ", ".join(avoid[-3:]) + (
