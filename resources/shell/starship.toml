@@ -1,0 +1,41 @@
+add_newline = true
+format = "$directory$git_branch$git_state$git_status$character"
+right_format = "$cmd_duration$python$username$hostname"
+
+[directory]
+style = "bold blue"
+truncation_length = 4
+truncate_to_repo = false
+
+[git_branch]
+format = "[$symbol$branch]($style) "
+symbol = " "
+style = "green"
+
+[git_status]
+format = "([$all_status$ahead_behind]($style) )"
+style = "yellow"
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"
+
+[cmd_duration]
+min_time = 5000
+format = "[$duration]($style) "
+style = "yellow"
+
+[python]
+format = "[$symbol$virtualenv]($style) "
+symbol = " "
+style = "dimmed"
+detect_extensions = []
+detect_files = []
+
+[username]
+format = "[$user]($style)"
+style_user = "dimmed"
+
+[hostname]
+format = "[@$hostname]($style)"
+style = "dimmed"
