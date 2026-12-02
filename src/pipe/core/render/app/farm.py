@@ -18,22 +18,21 @@ from pipe.core.tractor import (
 )
 from pipe.core.render.app import background, theme, widgets
 from pipe.core.render.app.job_menu import JobMenu
-from pipe.core.render.app.job_tasks import DIM, GREY, GREEN, RED, JobTasks
+from pipe.core.render.app.job_tasks import JobTasks
 from pipe.core.render.app.login import shared_login
 from pipe.core.render.app.size_graph import SizeGraphDialog
 
 _DATA_ROLE = QtCore.Qt.UserRole
 # The jobs table's Sent column.
 _SENT = 3
-_RED, _GREEN, _GREY, _DIM = RED, GREEN, GREY, DIM
 # A job's whole row: (text, background or None). Errored and active jobs
 # stand out; done and waiting ones step back.
 _JOB_ROWS: dict[str, tuple[str, str | None]] = {
-    ERROR: (_RED, "#40252a"),
-    RENDERING: (_GREEN, "#1f3a28"),
-    PAUSED: ("#c9a14a", None),
-    WAITING: (_GREY, None),
-    "Done": (_DIM, None),
+    ERROR: (theme.DANGER_COLOR, theme.DANGER_FILL),
+    RENDERING: (theme.SUCCESS, theme.SUCCESS_FILL),
+    PAUSED: (theme.WARNING, None),
+    WAITING: (theme.DIM_TEXT, None),
+    "Done": (theme.DISABLED_TEXT, None),
 }
 
 
@@ -79,7 +78,7 @@ class FarmTab(QtWidgets.QWidget):
             "Forget Login",
             "log-out",
             "Remove the Tractor login kept in your keyring",
-            theme.QUIET,
+            theme.DANGER,
             self._forget_login,
         )
         # Pause, Change Priority and Archive, on a right-click.
@@ -195,7 +194,7 @@ class FarmTab(QtWidgets.QWidget):
                 widgets.SORT_ROLE,
                 job.spooled.timestamp() if job.spooled else 0.0,
             )
-            _color_row(item, *_JOB_ROWS.get(job.status, (_GREY, None)))
+            _color_row(item, *_JOB_ROWS.get(job.status, (theme.DIM_TEXT, None)))
             self._jobs.addTopLevelItem(item)
             if job.jid == chosen:
                 current = item

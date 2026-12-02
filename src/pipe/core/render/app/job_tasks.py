@@ -19,16 +19,15 @@ from pipe.core.render.sizes import FrameSize
 _DATA_ROLE = QtCore.Qt.UserRole
 # The task table's progress, size and time columns.
 _PROGRESS, _SIZE, _TIME = 2, 3, 6
-RED, GREEN, GREY, DIM = "#f08080", "#8fe0a0", "#a3a6ad", "#686b72"
 # A task's state, in the jobs' colors.
 _STATUS_COLORS = {
-    ERROR: RED,
-    "Active": GREEN,
-    "Ready": GREY,
-    "Blocked": GREY,
-    "Done": DIM,
+    ERROR: theme.DANGER_COLOR,
+    "Active": theme.SUCCESS,
+    "Ready": theme.DIM_TEXT,
+    "Blocked": theme.DIM_TEXT,
+    "Done": theme.DISABLED_TEXT,
 }
-_ODD_SIZE = ("#ffd27a", "#4a3a1c")
+_ODD_SIZE = (theme.WARNING, theme.WARNING_FILL)
 _LOG_ERROR = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
 
 
@@ -281,7 +280,7 @@ class JobTasks(QtWidgets.QWidget):
         while block.isValid():
             if _LOG_ERROR.search(block.text()):
                 selection = QtWidgets.QTextEdit.ExtraSelection()
-                selection.format.setBackground(QtGui.QColor(110, 40, 40))
+                selection.format.setBackground(QtGui.QColor(theme.DANGER_FILL))
                 selection.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
                 selection.cursor = QtGui.QTextCursor(block)
                 selections.append(selection)

@@ -17,8 +17,8 @@ from pipe.core.render.app.doctor import labs
 # How long one pulse of the highlighted desk takes, and how often it's redrawn.
 _PULSE_SECONDS = 1.4
 _FRAME_MS = 50
-_DESK = QtGui.QColor("#2c2e34")
-_DESK_EDGE = QtGui.QColor("#5d6068")
+_DESK = QtGui.QColor(theme.RAISED)
+_DESK_EDGE = QtGui.QColor(theme.DISABLED_TEXT)
 _FOUND = QtGui.QColor(theme.SUCCESS)
 # Empty rows of a plan are aisles, drawn this much shorter than a row of desks.
 _AISLE = 0.45
@@ -170,7 +170,7 @@ class RoomPlan(QtWidgets.QWidget):
             QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in drawing.outline])
         )
         painter.setPen(QtGui.QPen(QtGui.QColor(theme.DIM_TEXT), 2))
-        painter.setBrush(QtGui.QColor("#1b1c20"))
+        painter.setBrush(QtGui.QColor(theme.BASE))
         painter.drawPolygon(walls)
         hinge_x, hinge_y, reach = drawing.door
         swing = transform.mapRect(

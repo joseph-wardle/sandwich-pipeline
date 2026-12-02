@@ -35,9 +35,10 @@ _SPLASH_HEIGHT = 1040
 # splash is at least, so a long message fits beside the narrow bottle.
 _SPLASH_BAND = 40
 _SPLASH_MIN_WIDTH = 360
-_SPLASH_TEXT = QtGui.QColor("#e4e5e9")
-_SPLASH_PILL = QtGui.QColor(22, 23, 26, 225)
-_SPLASH_PILL_EDGE = QtGui.QColor("#454851")
+_SPLASH_TEXT = QtGui.QColor(theme.TEXT)
+_SPLASH_PILL = QtGui.QColor(theme.BASE)
+_SPLASH_PILL.setAlpha(225)
+_SPLASH_PILL_EDGE = QtGui.QColor(theme.BORDER_STRONG)
 
 
 def main() -> None:

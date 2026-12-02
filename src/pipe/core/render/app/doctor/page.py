@@ -70,15 +70,18 @@ _KEY_ROLE = QtCore.Qt.UserRole + 1
 _KINDS_ROLE = QtCore.Qt.UserRole + 2
 # Problems table columns that rows fill in after building them.
 _STATUS, _PROBLEM, _NEXT = 2, 5, 6
-_RED, _AMBER, _GREEN, _GREY = "#f08080", "#e0b060", "#8fe0a0", "#a3a6ad"
-_ACTION_COLORS = {Action.HOLD: _RED, Action.WAIT: _GREY, Action.RETRY: _GREEN}
+_ACTION_COLORS = {
+    Action.HOLD: theme.DANGER_COLOR,
+    Action.WAIT: theme.DIM_TEXT,
+    Action.RETRY: theme.SUCCESS,
+}
 # Automatic retries that haven't checked in this long have likely stopped.
 _STALE_SECONDS = 15 * 60
 _RUN_COMMAND = "python -m pipe.core.farm_doctor schedule --act"
 # The Machines table's columns that are colored or carry tooltips.
 _OS_COLUMN, _RENDERING_COLUMN, _FAILED_COLUMN = 3, 6, 8
 _LINUX, _WINDOWS = "Linux", "Windows"
-_SYSTEM_COLORS = {_LINUX: "#8fe0a0", _WINDOWS: "#6ea8ff"}
+_SYSTEM_COLORS = {_LINUX: theme.SUCCESS, _WINDOWS: theme.INFO}
 _SYSTEM_TIPS = {
     _LINUX: "On Linux, so it can take farm work unless someone is using it",
     _WINDOWS: "Running Windows, so it takes no farm work until it's back on Linux",
@@ -540,8 +543,8 @@ class DoctorPage(QtWidgets.QWidget):
         held = sum(len(p.plans) for p in problems if p.first.action is Action.HOLD)
         retrying = sum(len(p.plans) for p in problems) - held
         self._summary.setText(
-            f"<span style='color:{_RED}'>{held} need a fix</span> · "
-            f"<span style='color:{_GREEN}'>{retrying} will be retried</span>"
+            f"<span style='color:{theme.DANGER_COLOR}'>{held} need a fix</span> · "
+            f"<span style='color:{theme.SUCCESS}'>{retrying} will be retried</span>"
         )
         self._problem_chosen()
 
@@ -586,7 +589,9 @@ class DoctorPage(QtWidgets.QWidget):
             )
             if health.suspect:
                 for column in range(item.columnCount()):
-                    item.setForeground(column, QtGui.QBrush(QtGui.QColor(_RED)))
+                    item.setForeground(
+                        column, QtGui.QBrush(QtGui.QColor(theme.DANGER_COLOR))
+                    )
             system = item.text(_OS_COLUMN)
             if color := _SYSTEM_COLORS.get(system):
                 item.setForeground(_OS_COLUMN, QtGui.QBrush(QtGui.QColor(color)))
@@ -895,11 +900,11 @@ class DoctorPage(QtWidgets.QWidget):
             )
             item.setData(0, widgets.SORT_ROLE, float(entry.get("when", 0)))
             color = (
-                _GREEN
+                theme.SUCCESS
                 if result == "retried"
-                else _RED
+                else theme.DANGER_COLOR
                 if result.startswith("failed")
-                else _GREY
+                else theme.DIM_TEXT
             )
             item.setForeground(2, QtGui.QBrush(QtGui.QColor(color)))
             item.setToolTip(2, result)
@@ -1202,7 +1207,7 @@ def _describe_machine(
     `rendering` is how many tasks really run on it."""
     blade = health.blade
     flagged = (
-        f"<p><b style='color:{_RED}'>Flagged:</b> it failed tasks from "
+        f"<p><b style='color:{theme.DANGER_COLOR}'>Flagged:</b> it failed tasks from "
         f"{widgets.count(health.jobs, 'job')}, so retries avoid it.</p>"
         if health.suspect
         else ""

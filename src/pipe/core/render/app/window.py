@@ -193,9 +193,9 @@ class RenderNetworkWindow(QtWidgets.QWidget):
         self._status_pill.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self._status_pill.setCursor(QtCore.Qt.PointingHandCursor)
         self._status_pill.setStyleSheet(
-            "QToolButton { border: 1px solid #454851; border-radius: 11px;"
-            " padding: 2px 10px 2px 6px; background-color: #26282d; }"
-            "QToolButton:hover { border-color: #6aa1ff; }"
+            f"QToolButton {{ border: 1px solid {theme.BORDER_STRONG}; border-radius: 11px;"
+            f" padding: 2px 10px 2px 6px; background-color: {theme.RAISED}; }}"
+            f"QToolButton:hover {{ border-color: {theme.ACCENT_HOVER}; }}"
         )
         self._status_pill.clicked.connect(self._status_menu)
         self._status_pill.hide()

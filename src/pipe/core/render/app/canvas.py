@@ -13,7 +13,9 @@ from __future__ import annotations
 
 from Qt import QtCore, QtGui, QtWidgets
 
-_BACKGROUND = QtGui.QColor(32, 32, 32)
+from pipe.core.render.app import theme
+
+_BACKGROUND = QtGui.QColor(theme.WINDOW)
 _MIN_SCALE, _MAX_SCALE = 0.02, 64.0
 # Each wheel notch, + or - press zooms this much; Nuke's step is about the same.
 _STEP = 1.25

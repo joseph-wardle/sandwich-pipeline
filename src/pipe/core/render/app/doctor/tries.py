@@ -23,8 +23,8 @@ from pipe.core.render.app.doctor import words
 _DATA_ROLE = QtCore.Qt.UserRole
 # Logs read in the last minute are shown again without asking Tractor.
 _CACHE_SECONDS = 60.0
-_TRY_SHADE = QtGui.QColor(61, 121, 214, 45)
-_ERROR_SHADE = QtGui.QColor(110, 40, 40)
+_TRY_SHADE = QtGui.QColor(theme.INFO_FILL)
+_ERROR_SHADE = QtGui.QColor(theme.DANGER_FILL)
 _ERROR_LINE = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
 
 

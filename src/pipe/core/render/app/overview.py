@@ -14,7 +14,7 @@ from Qt import QtCore, QtGui, QtWidgets
 
 from pipe.core import tractor
 from pipe.core.tractor import PAUSED, RENDERING, WAITING, Job
-from pipe.core.render.app import background, job_status, widgets
+from pipe.core.render.app import background, job_status, theme, widgets
 from pipe.core.render.app.job_menu import JobMenu
 from pipe.core.render.app.job_tasks import JobTasks
 from pipe.core.render.app.login import shared_login
@@ -35,7 +35,6 @@ _COLUMNS = (
     "Sent",
 )
 _STATUS, _SHOT, _PROGRESS, _ERRORS, _SENT = 1, 2, 6, 9, 10
-_ERROR_COLOR = "#e06c6c"
 
 
 class OverviewPage(QtWidgets.QWidget):
@@ -187,7 +186,9 @@ class OverviewPage(QtWidgets.QWidget):
             # Its errors too, which the queue order leaves out.
             job_status.show(item, _STATUS, job)
             if job.errors:
-                item.setForeground(_ERRORS, QtGui.QBrush(QtGui.QColor(_ERROR_COLOR)))
+                item.setForeground(
+                    _ERRORS, QtGui.QBrush(QtGui.QColor(theme.DANGER_COLOR))
+                )
             if shot is None:
                 item.setToolTip(
                     _SHOT, "Its shot isn't known, so it can't be opened here"

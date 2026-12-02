@@ -13,7 +13,7 @@ from collections.abc import Callable
 from Qt import QtCore, QtWidgets
 
 from pipe.core import tractor
-from pipe.core.render.app import background, icons, widgets
+from pipe.core.render.app import background, icons, theme, widgets
 from pipe.core.render.app.login import TractorLogin
 from pipe.core.tractor import Job, LoginRefused
 
@@ -148,14 +148,19 @@ class JobMenu(QtCore.QObject):
             if unfinished
             else ""
         )
-        answer = QtWidgets.QMessageBox.question(
-            self._parent,
+        box = QtWidgets.QMessageBox(
+            QtWidgets.QMessageBox.Question,
             "Archive Jobs",
             f"Archive {widgets.count(len(jobs), 'job')} from Tractor?\n\n{listed}{warning}\n\n"
             "Archived jobs leave this list. Their frames stay on disk, and Tractor's "
             "dashboard can restore them from its archive.",
+            parent=self._parent,
         )
-        return answer == QtWidgets.QMessageBox.Yes
+        archive = box.addButton("Archive", QtWidgets.QMessageBox.AcceptRole)
+        theme.role(archive, theme.DANGER)
+        box.addButton(QtWidgets.QMessageBox.Cancel)
+        box.exec_()
+        return box.clickedButton() is archive
 
     def _run(
         self,

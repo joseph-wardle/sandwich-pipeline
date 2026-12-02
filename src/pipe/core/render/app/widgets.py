@@ -30,11 +30,9 @@ GAP = " "
 # Banner kinds, by their colour and icon.
 INFO = "info"
 WARNING = "warning"
-ERROR = "error"
 _BANNERS = {
-    INFO: (theme.INFO, "info", "#16263b"),
-    WARNING: (theme.WARNING, "alert", "#2e2614"),
-    ERROR: (theme.DANGER_COLOR, "circle-alert", "#341a1a"),
+    INFO: (theme.INFO, "info", theme.INFO_FILL),
+    WARNING: (theme.WARNING, "alert", theme.WARNING_FILL),
 }
 
 
@@ -48,33 +46,13 @@ def button(
     """A push button with a line icon before its text."""
     widget = QtWidgets.QPushButton(GAP + text if icon else text)
     if icon:
-        color = "#ffffff" if role == theme.PRIMARY else theme.TEXT
+        color = theme.BRIGHT_TEXT if role == theme.PRIMARY else theme.TEXT
         widget.setIcon(icons.get(icon, color))
         widget.setIconSize(ICON_SIZE)
     if tooltip:
         widget.setToolTip(tooltip)
     if role:
         theme.role(widget, role)
-    if clicked is not None:
-        widget.clicked.connect(lambda *_: clicked())
-    widget.setCursor(QtCore.Qt.PointingHandCursor)
-    return widget
-
-
-def tool_button(
-    icon: str,
-    tooltip: str,
-    text: str = "",
-    clicked: Callable[[], object] | None = None,
-) -> QtWidgets.QToolButton:
-    """A flat button, an icon alone unless `text` is given."""
-    widget = QtWidgets.QToolButton()
-    widget.setIcon(icons.get(icon))
-    widget.setIconSize(ICON_SIZE)
-    widget.setToolTip(tooltip)
-    if text:
-        widget.setText(GAP + text)
-        widget.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
     if clicked is not None:
         widget.clicked.connect(lambda *_: clicked())
     widget.setCursor(QtCore.Qt.PointingHandCursor)
@@ -149,7 +127,7 @@ class Banner(QtWidgets.QFrame):
         self._icon.setPixmap(icons.pixmap(icon, color, 16))
         self.setObjectName("banner")
         self.setStyleSheet(
-            f"QFrame#banner {{ background-color: {fill}; border: 1px solid {rgba(color, 70)};"
+            f"QFrame#banner {{ background-color: {fill}; border: 1px solid {_rgba(color, 70)};"
             f" border-left: 3px solid {color}; border-radius: 6px; }}"
             f"QFrame#banner QLabel {{ color: {theme.TEXT}; background: transparent; }}"
         )
@@ -173,13 +151,13 @@ class Chip(QtWidgets.QLabel):
     def set(self, text: str, color: str) -> None:
         self.setText(text)
         self.setStyleSheet(
-            f"QLabel {{ color: {color}; background-color: {rgba(color, 34)};"
-            f" border: 1px solid {rgba(color, 100)}; border-radius: 9px; padding: 2px 10px;"
+            f"QLabel {{ color: {color}; background-color: {_rgba(color, 34)};"
+            f" border: 1px solid {_rgba(color, 100)}; border-radius: 9px; padding: 2px 10px;"
             " font-weight: 600; }"
         )
 
 
-def rgba(color: str, alpha: int) -> str:
+def _rgba(color: str, alpha: int) -> str:
     """`color` at `alpha` of 255, for a style sheet, which reads 8-digit hex as ARGB."""
     shade = QtGui.QColor(color)
     return f"rgba({shade.red()}, {shade.green()}, {shade.blue()}, {alpha})"
@@ -190,7 +168,7 @@ def separator() -> QtWidgets.QFrame:
     line = QtWidgets.QFrame()
     line.setFrameShape(QtWidgets.QFrame.VLine)
     line.setFixedWidth(1)
-    line.setStyleSheet("QFrame { background-color: #34363d; border: none; }")
+    line.setStyleSheet(f"QFrame {{ background-color: {theme.BORDER}; border: none; }}")
     return line
 
 
@@ -216,15 +194,10 @@ def table(headers: list[str]) -> QtWidgets.QTreeWidget:
     widget.setRootIsDecorated(False)
     widget.setUniformRowHeights(True)
     widget.setAlternatingRowColors(True)
-    sortable(widget)
+    # Rows keep the order they were added in until a header is clicked.
+    widget.header().setSortIndicator(-1, QtCore.Qt.AscendingOrder)
+    widget.setSortingEnabled(True)
     return widget
-
-
-def sortable(table: QtWidgets.QTreeWidget) -> None:
-    """Let the artist sort `table` by clicking a column's header. Rows keep the
-    order they were added in until then."""
-    table.header().setSortIndicator(-1, QtCore.Qt.AscendingOrder)
-    table.setSortingEnabled(True)
 
 
 def _sort_key(text: str) -> tuple[tuple[int, float, str], ...]:
@@ -239,15 +212,15 @@ def _sort_key(text: str) -> tuple[tuple[int, float, str], ...]:
     )
 
 
-_DOT_COLOR = "#f0c43c"
+_DOT_COLOR = theme.WARNING
 _DOT_TIP = "Changed since the render hip was saved"
 _DOT_SIZE = 12
 
 # A table cell's percentage, 0 to 100, or None for no bar.
 PERCENT_ROLE = QtCore.Qt.UserRole + 1
-_TRACK = QtGui.QColor("#1b1c1f")
-_FILL = QtGui.QColor("#3d79d6")
-_DONE = QtGui.QColor("#4f8f5a")
+_TRACK = QtGui.QColor(theme.RAISED)
+_FILL = QtGui.QColor(theme.ACCENT)
+_DONE = QtGui.QColor(theme.SUCCESS_FILL)
 
 _LOG_TITLE = "Log Viewer"
 _LOG_OPEN_HEIGHT = 220
@@ -375,7 +348,7 @@ class ProgressDelegate(QtWidgets.QStyledItemDelegate):
         filled.setWidth(int(bar.width() * max(0, min(int(percent), 100)) / 100))
         painter.setBrush(_DONE if percent >= 100 else _FILL)
         painter.drawRoundedRect(filled, 3, 3)
-        painter.setPen(QtGui.QColor("#ffffff"))
+        painter.setPen(QtGui.QColor(theme.BRIGHT_TEXT))
         painter.drawText(bar, QtCore.Qt.AlignCenter, f"{int(percent)}%")
         painter.restore()
 

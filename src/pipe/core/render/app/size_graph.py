@@ -7,14 +7,15 @@ from collections.abc import Mapping, Sequence
 
 from Qt import QtCore, QtGui, QtWidgets
 
+from pipe.core.render.app import theme
 from pipe.core.render.app.canvas import event_position
 from pipe.core.render.sizes import FrameSize, describe, human
 
 _LINES = ("#6ca0e0", "#7fd18b", "#c9a14a", "#b58ce0", "#5cc8c8", "#e08a5c")
-_ANOMALY = QtGui.QColor("#e05555")
-_GRID = QtGui.QColor("#3a3d43")
-_AXIS_TEXT = QtGui.QColor("#9a9da4")
-_BACKGROUND = QtGui.QColor("#1c1d20")
+_ANOMALY = QtGui.QColor(theme.DANGER_COLOR)
+_GRID = QtGui.QColor(theme.BORDER)
+_AXIS_TEXT = QtGui.QColor(theme.DIM_TEXT)
+_BACKGROUND = QtGui.QColor(theme.BASE)
 _MARGIN = QtCore.QMargins(70, 20, 20, 40)
 _HOVER_PIXELS = 12
 
@@ -115,7 +116,7 @@ class SizeGraph(QtWidgets.QWidget):
                 if not size.anomaly:
                     painter.drawEllipse(self._point(size), 2.5, 2.5)
         # On top of every line, so none hides one.
-        painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1))
+        painter.setPen(QtGui.QPen(QtGui.QColor(theme.BRIGHT_TEXT), 1))
         painter.setBrush(_ANOMALY)
         for sizes in self._shown().values():
             for size in sizes:

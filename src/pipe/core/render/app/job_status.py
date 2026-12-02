@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from Qt import QtGui, QtWidgets
 
+from pipe.core.render.app import theme
 from pipe.core.tractor import ERROR, PAUSED, RENDERING, WAITING, Job
 
 DONE = "Done"
 COLORS = {
-    ERROR: "#e06c6c",
-    PAUSED: "#c9a14a",
-    RENDERING: "#6ca0e0",
-    WAITING: "#c9c9c9",
-    DONE: "#7d8088",
+    ERROR: theme.DANGER_COLOR,
+    PAUSED: theme.WARNING,
+    RENDERING: theme.INFO,
+    WAITING: theme.TEXT,
+    DONE: theme.DIM_TEXT,
 }
 _TIPS = {
     ERROR: "Some of its tasks failed",

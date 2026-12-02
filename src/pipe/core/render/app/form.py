@@ -40,7 +40,7 @@ _DRAWN = (TOGGLE, MENU, STRING, INT, FLOAT, LABEL, SEPARATOR)
 LABEL_WIDTH = 170
 NUMBER_WIDTH = 90
 _BLANK_LOOK = "blank"
-_EXPRESSION_STYLE = "QLineEdit { background-color: #2d4a32; }"
+_EXPRESSION_STYLE = f"QLineEdit {{ background-color: {theme.SUCCESS_FILL}; }}"
 _NOTE_STYLE = "QLabel { background-color: palette(alternate-base); border-radius: 4px; padding: 8px; }"
 
 # Parms the asset doesn't tag as prim paths, but which name prims of one kind:
@@ -600,7 +600,7 @@ class _Section(QtWidgets.QWidget):
         self.bar = bar = QtWidgets.QFrame()
         bar.setObjectName("sectionBar")
         bar.setStyleSheet(
-            "#sectionBar { background-color: #2c2e34; border: 1px solid #34363d;"
+            f"#sectionBar {{ background-color: {theme.RAISED}; border: 1px solid {theme.BORDER};"
             " border-radius: 6px; }"
         )
         self._header = QtWidgets.QHBoxLayout(bar)

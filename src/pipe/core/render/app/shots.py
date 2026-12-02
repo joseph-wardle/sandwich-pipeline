@@ -340,5 +340,7 @@ def _letter(painter: QtGui.QPainter, color: QtGui.QColor, letter: str) -> None:
     font.setPixelSize(10)
     font.setBold(True)
     painter.setFont(font)
-    painter.setPen(QtGui.QColor("#ffffff" if color.lightness() < 160 else "#1c1d20"))
+    painter.setPen(
+        QtGui.QColor(theme.BRIGHT_TEXT if color.lightness() < 160 else theme.BASE)
+    )
     painter.drawText(box, QtCore.Qt.AlignCenter, letter.upper())
