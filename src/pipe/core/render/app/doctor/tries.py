@@ -118,8 +118,7 @@ class TriesPanel(QtWidgets.QSplitter):
         if again is not None:
             self._rows.setCurrentItem(again)
         self._rows.blockSignals(False)
-        for column in range(self._rows.columnCount()):
-            self._rows.resizeColumnToContents(column)
+        widgets.fit_columns(self._rows)
         if again is None:
             self._heading.setText(
                 "Click a try above to read its log." if rows else "No failed tries."
@@ -276,7 +275,7 @@ def problem_tries(problem: Problem) -> list[TryRow]:
                         d.task.title,
                         str(f.attempt.number or ""),
                         f.attempt.blade,
-                        words.cause_label(f.cause.key),
+                        f.cause.artist_label,
                     ),
                     owner=d.job.owner,
                     jid=d.job.jid,

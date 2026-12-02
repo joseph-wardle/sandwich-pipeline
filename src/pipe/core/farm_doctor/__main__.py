@@ -32,7 +32,7 @@ from pipe.core.farm_doctor import cron, login, policy, records
 from pipe.core.farm_doctor.blades import History
 from pipe.core.farm_doctor.checkup import Checkup, Doctor, Settings, group
 from pipe.core.farm_doctor.policy import Action
-from pipe.core.farm_doctor.records import Paths
+from pipe.core.farm_doctor.records import RETRIED, JournalEntry, Paths, ServiceChange
 from pipe.core.tractor import FarmError, LoginRefused
 
 log = logging.getLogger(__name__)
@@ -228,15 +228,15 @@ def _run(
             status = _status_base(settings, started) | {"all_jobs": all_jobs}
             try:
                 checkup = doctor.check()
-                entries = doctor.treat(checkup, settings, client, paths)
+                entries = doctor.treat(checkup, settings, client)
                 status |= _round_status(checkup, settings, entries)
                 for entry in entries:
                     log.info(
                         "%s %s of job %s: %s",
-                        entry["result"],
-                        entry["task"],
-                        entry["jid"],
-                        entry["reason"],
+                        entry.result,
+                        entry.task,
+                        entry.jid,
+                        entry.reason,
                     )
             except FarmError as exc:
                 status["error"] = str(exc)
@@ -273,7 +273,8 @@ def _login(paths: Paths, user: str) -> None:
 
 
 def _unsteer(paths: Paths, jid: int, tids: set[int]) -> None:
-    """Undo `--steer` on a job's commands, as when a steered task never starts."""
+    """Undo the doctor's steering of a job's commands, as when a steered task
+    never starts."""
     job = next((j for j in tractor.all_jobs() if j.jid == jid), None)
     if job is None:
         sys.exit(f"Tractor has no job {jid}, or it is archived.")
@@ -289,26 +290,18 @@ def _unsteer(paths: Paths, jid: int, tids: set[int]) -> None:
             client.set_service(job.jid, command.cid, original)
             records.write_journal(
                 paths,
-                {
-                    "when": time.time(),
-                    "host": socket.gethostname(),
-                    "by": f"{getpass.getuser()} (unsteer)",
-                    "acting": True,
-                    "jid": job.jid,
-                    "tid": task.tid,
-                    "job": job.title,
-                    "task": task.title,
-                    "owner": job.owner,
-                    "services": [
-                        {
-                            "cid": command.cid,
-                            "before": command.service,
-                            "after": original,
-                        }
-                    ],
-                    "result": "service key put back",
-                    "reason": "Undid the doctor's steering.",
-                },
+                JournalEntry(
+                    jid=job.jid,
+                    tid=task.tid,
+                    job=job.title,
+                    task=task.title,
+                    by=f"{getpass.getuser()} (unsteer)",
+                    acting=True,
+                    reason="Undid the doctor's steering.",
+                    result="service key put back",
+                    owner=job.owner,
+                    services=[ServiceChange(command.cid, command.service, original)],
+                ),
             )
             print(f"{task.title}: {command.service}  ->  {original or '(none)'}")
             changed += 1
@@ -331,10 +324,8 @@ def _status(paths: Paths) -> None:
     if entries:
         print("\nLatest in the journal:")
     for entry in entries:
-        when = time.strftime("%b %d %H:%M", time.localtime(entry.get("when", 0)))
-        print(
-            f"  {when}  J{entry.get('jid')} {entry.get('task')}: {entry.get('result')} — {entry.get('reason')}"
-        )
+        when = time.strftime("%b %d %H:%M", time.localtime(entry.when))
+        print(f"  {when}  J{entry.jid} {entry.task}: {entry.result} — {entry.reason}")
 
 
 _TIMES = {"started", "checked", "next", "stopped"}
@@ -352,7 +343,7 @@ def _status_base(settings: Settings, started: float) -> dict[str, Any]:
 
 
 def _round_status(
-    checkup: Checkup, settings: Settings, entries: list[dict[str, Any]]
+    checkup: Checkup, settings: Settings, entries: list[JournalEntry]
 ) -> dict[str, Any]:
     plans = checkup.plans()
     count = {action: sum(1 for p in plans if p.action is action) for action in Action}
@@ -363,7 +354,7 @@ def _round_status(
         "retry_now": count[Action.RETRY],
         "waiting": count[Action.WAIT],
         "for_a_person": count[Action.HOLD],
-        "retried": sum(1 for e in entries if e.get("result") == "retried"),
+        "retried": sum(1 for e in entries if e.result == RETRIED),
         "suspects": sorted(checkup.suspects),
         "problems": list(checkup.problems),
         "error": None,
@@ -387,7 +378,7 @@ def _print_checkup(checkup: Checkup, out: TextIO) -> None:
             f"  Log: {d.latest.evidence}\n"
             f"  Blades: {', '.join(d.same_way_blades)}\n\n"
         )
-    suspects = [h for h in checkup.blades if h.suspect]
+    suspects = [h for h in checkup.blades if h.is_suspect]
     out.write(f"{len(suspects)} suspect blades\n")
     for health in suspects:
         out.write(f"  {health.blade.name}: {'; '.join(health.problems)}\n")

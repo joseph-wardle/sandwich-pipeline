@@ -30,7 +30,7 @@ _RUN_COMMAND = "python -m pipe.core.farm_doctor schedule --act"
 _Found = tuple[
     Checkup,
     dict[str, Any] | None,
-    list[dict[str, Any]],
+    list[records.JournalEntry],
     set[str],
     dict[str, dict[str, Any]],
 ]

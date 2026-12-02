@@ -2,14 +2,13 @@
 
 `Doctor.check` reads every errored task of the production's jobs, or of every
 job on the farm, diagnoses each from its log, and rates every blade. It only
-reads, so the Sandwich Renderer window runs it too. `Doctor.treat` carries out
+reads, so the Rancher window runs it too. `Doctor.treat` carries out
 the plans, as only the headless doctor does by itself.
 """
 
 from __future__ import annotations
 
 import logging
-import socket
 import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -20,7 +19,7 @@ from pipe.core.farm_doctor import blades, policy, records
 from pipe.core.farm_doctor.blades import BladeHealth, History
 from pipe.core.farm_doctor.diagnose import Diagnosis, diagnose
 from pipe.core.farm_doctor.policy import Action, Plan
-from pipe.core.farm_doctor.records import Paths
+from pipe.core.farm_doctor.records import RETRIED, JournalEntry, Paths, ServiceChange
 from pipe.core.tractor import ERROR, Attempt, Client, FarmError, Job, Task
 
 log = logging.getLogger(__name__)
@@ -59,7 +58,7 @@ class Checkup:
 
     @property
     def suspects(self) -> set[str]:
-        return {health.blade.name for health in self.blades if health.suspect}
+        return {health.blade.name for health in self.blades if health.is_suspect}
 
     def plans(self) -> list[Plan]:
         suspects = self.suspects
@@ -112,7 +111,6 @@ class Settings:
     acting: bool = False
     # Only these artists' jobs, or everyone's when None.
     owners: frozenset[str] | None = None
-    max_retries: int = MAX_RETRIES_PER_ROUND
 
 
 @dataclass
@@ -120,6 +118,7 @@ class Doctor:
     """Checks the farm round after round, remembering what needn't be read again."""
 
     history: History
+    paths: Paths
     # Each errored task's attempts, by (job, task), with the time it errored:
     # its log is only read again once it errors again.
     _logs: dict[tuple[int, int], tuple[float | None, list[Attempt]]] = field(
@@ -129,8 +128,6 @@ class Doctor:
     _handled: dict[str, float] = field(default_factory=dict)
     # How the last round logged in, or why it couldn't, for the status.
     login: str = "not needed yet"
-    # Where the machines given a fresh start are noted, if anywhere.
-    paths: Paths | None = None
     # Every job on the farm, not only the production's.
     all_jobs: bool = False
 
@@ -145,7 +142,7 @@ class Doctor:
         jobs = tuple(
             j
             for j in tractor.all_jobs()
-            if (self.all_jobs or j.sandwich) and not j.finished
+            if (self.all_jobs or j.is_sandwich) and not j.is_finished
         )
         diagnoses: list[Diagnosis] = []
         passed: Counter[str] = Counter()
@@ -172,12 +169,8 @@ class Doctor:
         errored = {(d.job.jid, d.task.tid) for d in diagnoses}
         self._logs = {key: value for key, value in self._logs.items() if key in errored}
         self.history.add(f for d in diagnoses for f in blades.failures(d))
-        cleared = records.cleared_since(self.paths) if self.paths else {}
-        focused = (
-            {m: e["until"] for m, e in records.read_focus(self.paths).items()}
-            if self.paths
-            else {}
-        )
+        cleared = records.cleared_since(self.paths)
+        focused = {m: e["until"] for m, e in records.read_focus(self.paths).items()}
         health = blades.health(
             tractor.blades(),
             self.history.since(now - blades.WINDOW_SECONDS),
@@ -201,12 +194,8 @@ class Doctor:
         )
 
     def treat(
-        self,
-        checkup: Checkup,
-        settings: Settings,
-        client: Client | None,
-        paths: Paths,
-    ) -> list[dict[str, Any]]:
+        self, checkup: Checkup, settings: Settings, client: Client | None
+    ) -> list[JournalEntry]:
         """Retry what the checkup's plans say to, and note each in the journal.
 
         `client` logs in when first needed; without it, or while not
@@ -221,24 +210,17 @@ class Doctor:
             and not self._recently_handled(p, checkup.when, settings.acting)
         ]
         due.sort(key=lambda p: p.retry_at or 0.0)
-        due = due[: settings.max_retries]
-        entries: list[dict[str, Any]] = []
-        pins: list[dict[str, Any]] = []
-        entries, pins = self._free_pins(checkup, settings, client, paths)
+        due = due[:MAX_RETRIES_PER_ROUND]
+        entries, pins = self._free_pins(checkup, settings, client)
         due = self._pin(due, checkup, settings, pins)
-        entries += self.retry(due, settings, client, paths, checkup.when)
+        entries += self.retry(due, settings, client, checkup.when)
         if settings.acting:
             pins += [
-                {
-                    "jid": e["jid"],
-                    "tid": e["tid"],
-                    "machine": e["pin"],
-                    "when": e["when"],
-                }
+                {"jid": e.jid, "tid": e.tid, "machine": e.pin, "when": e.when}
                 for e in entries
-                if e.get("pin") and e.get("result") == "retried"
+                if e.pin and e.result == RETRIED
             ]
-            records.write_pins(paths, pins)
+            records.write_pins(self.paths, pins)
         return entries
 
     def _pin(
@@ -289,17 +271,13 @@ class Doctor:
         return due
 
     def _free_pins(
-        self,
-        checkup: Checkup,
-        settings: Settings,
-        client: Client | None,
-        paths: Paths,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        self, checkup: Checkup, settings: Settings, client: Client | None
+    ) -> tuple[list[JournalEntry], list[dict[str, Any]]]:
         """Free the tasks sent to machines in hyperfocus that haven't started
         and now can't, or won't soon, so they may run anywhere. Returns the
         journal's entries for those freed, and the pins still held."""
         entries, kept = [], []
-        for pin in records.read_pins(paths):
+        for pin in records.read_pins(self.paths):
             machine = str(pin.get("machine"))
             try:
                 commands = tractor.task_commands(int(pin["jid"]), int(pin["tid"]))
@@ -322,37 +300,33 @@ class Doctor:
             if not stale:
                 kept.append(pin)
                 continue
-            changes = [
-                (c.cid, c.service, policy.steered(c.service, (), None)) for c in mine
-            ]
-            entry: dict[str, Any] = {
-                "when": time.time(),
-                "host": socket.gethostname(),
-                "acting": settings.acting,
-                "jid": pin["jid"],
-                "tid": pin["tid"],
-                "job": "",
-                "task": f"task {pin['tid']}",
-                "blade": machine,
-                "by": "doctor",
-                "reason": f"It was sent to {machine} to test it (hyperfocus), "
+            entry = JournalEntry(
+                jid=int(pin["jid"]),
+                tid=int(pin["tid"]),
+                job="",
+                task=f"task {pin['tid']}",
+                by="doctor",
+                acting=settings.acting,
+                reason=f"It was sent to {machine} to test it (hyperfocus), "
                 "but hasn't started there, so it may run anywhere again.",
-                "services": [
-                    {"cid": c, "before": b, "after": a} for c, b, a in changes
+                blade=machine,
+                services=[
+                    ServiceChange(c.cid, c.service, policy.steered(c.service, (), None))
+                    for c in mine
                 ],
-            }
+            )
             if not settings.acting or client is None:
-                entry["result"] = "would free it (watching only)"
+                entry.result = "would free it (watching only)"
                 kept.append(pin)
             else:
                 try:
-                    for cid, _before, after in changes:
-                        client.set_service(int(pin["jid"]), cid, after)
-                    entry["result"] = "freed"
+                    for change in entry.services:
+                        client.set_service(entry.jid, change.cid, change.after)
+                    entry.result = "freed"
                 except FarmError as exc:
-                    entry["result"] = f"failed: {exc}"
+                    entry.result = f"failed: {exc}"
                     kept.append(pin)
-            records.write_journal(paths, entry)
+            records.write_journal(self.paths, entry)
             entries.append(entry)
         return entries, kept
 
@@ -361,10 +335,9 @@ class Doctor:
         plans: list[Plan],
         settings: Settings,
         client: Client | None,
-        paths: Paths,
         now: float | None = None,
         by: str = "doctor",
-    ) -> list[dict[str, Any]]:
+    ) -> list[JournalEntry]:
         """Retry each plan's task, steered as its plan says, whatever its
         action, and note each in the journal as done `by` someone.
 
@@ -385,33 +358,30 @@ class Doctor:
                 log.warning("Could not log in to retry: %s", exc)
         entries = []
         for plan in plans:
-            entry = _entry(plan, settings) | {"by": by}
+            entry = _entry(plan, settings, by)
             try:
                 commands = tractor.commands(plan.diagnosis.job, plan.diagnosis.task)
                 if not any(command.state == ERROR for command in commands):
                     # Retried since it was read, as by the other of the doctor
                     # and the window: retrying it again would restart it.
                     states = sorted({command.state for command in commands})
-                    entry["result"] = (
+                    entry.result = (
                         f"skipped: it is {', '.join(states) or 'gone'} now, not errored"
                     )
-                    records.write_journal(paths, entry)
+                    records.write_journal(self.paths, entry)
                     entries.append(entry)
                     continue
-                changes = _service_changes(plan, commands)
-                entry["services"] = [
-                    {"cid": c, "before": b, "after": a} for c, b, a in changes
-                ]
+                entry.services = _service_changes(plan, commands)
                 if logged_in is not None:
-                    _retry(logged_in, plan, changes)
-                    entry["result"] = "retried"
+                    _retry(logged_in, plan, entry.services)
+                    entry.result = RETRIED
                 else:
-                    entry["result"] = f"would retry ({not_acting})"
+                    entry.result = f"would retry ({not_acting})"
             except FarmError as exc:
-                entry["result"] = f"failed: {exc}"
+                entry.result = f"failed: {exc}"
                 log.warning("Could not retry %s: %s", plan.diagnosis.task.title, exc)
             self._handled[plan.diagnosis.latest.attempt.key] = now
-            records.write_journal(paths, entry)
+            records.write_journal(self.paths, entry)
             entries.append(entry)
         return entries
 
@@ -439,9 +409,8 @@ class Doctor:
 
 def _service_changes(
     plan: Plan, commands: list[tractor.Command]
-) -> list[tuple[int, str, str]]:
-    """(cid, service before, service after) for each of the task's `commands`
-    the retry steers."""
+) -> list[ServiceChange]:
+    """How the retry steers each of the task's `commands` it changes."""
     # A pin from an earlier test is dropped by any retry not pinning afresh.
     if not plan.steers and not any(policy.pinned(c.service) for c in commands):
         return []
@@ -454,33 +423,32 @@ def _service_changes(
             command.service, plan.avoid, memory, plan.forgiven, plan.pin
         )
         if after != command.service:
-            changes.append((command.cid, command.service, after))
+            changes.append(ServiceChange(command.cid, command.service, after))
     return changes
 
 
-def _retry(client: Client, plan: Plan, changes: list[tuple[int, str, str]]) -> None:
+def _retry(client: Client, plan: Plan, changes: list[ServiceChange]) -> None:
     job, task = plan.diagnosis.job, plan.diagnosis.task
-    for cid, _before, after in changes:
-        client.set_service(job.jid, cid, after)
+    for change in changes:
+        client.set_service(job.jid, change.cid, change.after)
     client.retry(job.jid, [task.tid])
 
 
-def _entry(plan: Plan, settings: Settings) -> dict[str, Any]:
+def _entry(plan: Plan, settings: Settings, by: str) -> JournalEntry:
     diagnosis = plan.diagnosis
     latest = diagnosis.latest
-    return {
-        "when": time.time(),
-        "host": socket.gethostname(),
-        "acting": settings.acting,
-        "jid": diagnosis.job.jid,
-        "tid": diagnosis.task.tid,
-        "job": diagnosis.job.title,
-        "task": diagnosis.task.title,
-        "owner": diagnosis.job.owner,
-        "attempts": diagnosis.attempts,
-        "cause": latest.cause.label,
-        "blade": latest.attempt.blade,
-        "evidence": latest.evidence,
-        "reason": plan.reason,
-        "pin": plan.pin,
-    }
+    return JournalEntry(
+        jid=diagnosis.job.jid,
+        tid=diagnosis.task.tid,
+        job=diagnosis.job.title,
+        task=diagnosis.task.title,
+        by=by,
+        acting=settings.acting,
+        reason=plan.reason,
+        owner=diagnosis.job.owner,
+        attempts=diagnosis.attempts,
+        cause=latest.cause.label,
+        blade=latest.attempt.blade,
+        evidence=latest.evidence,
+        pin=plan.pin,
+    )

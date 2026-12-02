@@ -8,7 +8,7 @@ from pathlib import Path
 from Qt import QtCore, QtGui, QtWidgets
 
 from pipe.core import tractor
-from pipe.core.tractor import ERROR, FarmError, Job, LoginRefused, Task
+from pipe.core.tractor import ERROR, FarmError, Job, Task
 from pipe.core.render import sizes
 from pipe.core.render.app import background, theme, widgets
 from pipe.core.render.app.login import TractorLogin
@@ -266,8 +266,7 @@ class JobTasks(QtWidgets.QWidget):
         self.changed.emit(f"Tractor is running {what} of job {job.jid} again")
 
     def _retry_failed(self, exc: Exception) -> None:
-        if isinstance(exc, LoginRefused):
-            self._login.refused()
+        self._login.forget_if_refused(exc)
         # What did happen before it stopped shows once the owner reads Tractor.
         self.changed.emit(_said(exc))
 

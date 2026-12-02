@@ -202,6 +202,11 @@ def table(headers: list[str]) -> QtWidgets.QTreeWidget:
     return widget
 
 
+def fit_columns(widget: QtWidgets.QTreeWidget) -> None:
+    for column in range(widget.columnCount()):
+        widget.resizeColumnToContents(column)
+
+
 def _sort_key(text: str) -> tuple[tuple[int, float, str], ...]:
     """`text` split into numbers and words, so each compares as what it is:
     each part is (0, number, "") or (1, 0, word). Blank cells sort last."""

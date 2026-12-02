@@ -79,23 +79,21 @@ def failures(diagnosis: Diagnosis) -> list[Failure]:
 
 
 class History:
-    """Failed attempts seen so far, each once.
+    """Failed attempts seen so far, each once, as kept in the file at `path`.
 
-    With `path`, it reads the failures kept there, and with `write` it adds
-    to them; the headless doctor writes, and the window only reads.
+    With `write` it adds to them; the headless doctor writes, and the window
+    only reads.
     """
 
-    def __init__(self, path: Path | None = None, write: bool = False) -> None:
+    def __init__(self, path: Path, write: bool = False) -> None:
         self._path, self._write = path, write
         self._seen: dict[str, Failure] = {}
         self._read_to, self._inode = 0, 0
-        if path is not None and write:
-            self._compact(path)
+        if write:
+            self._compact()
 
     def refresh(self) -> None:
         """Read what was added to the file since it was last read."""
-        if self._path is None:
-            return
         try:
             with self._path.open("rb") as file:
                 if (inode := os.fstat(file.fileno()).st_ino) != self._inode:
@@ -115,7 +113,7 @@ class History:
         new = [failure for failure in found if failure.key not in self._seen]
         for failure in new:
             self._seen[failure.key] = failure
-        if new and self._path is not None and self._write:
+        if new and self._write:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._path.open("a", encoding="utf-8") as file:
                 file.writelines(json.dumps(asdict(f)) + "\n" for f in new)
@@ -125,7 +123,7 @@ class History:
     def since(self, when: float) -> list[Failure]:
         return [f for f in self._seen.values() if f.when >= when]
 
-    def _compact(self, path: Path) -> None:
+    def _compact(self) -> None:
         """Drop failures too old to matter, so the file stays small."""
         self.refresh()
         keep = time.time() - KEEP_SECONDS
@@ -133,6 +131,7 @@ class History:
         if len(kept) == len(self._seen):
             return
         self._seen = {f.key: f for f in kept}
+        path = self._path
         temporary = path.with_suffix(".tmp")
         temporary.write_text(
             "".join(json.dumps(asdict(f)) + "\n" for f in kept), encoding="utf-8"
@@ -152,7 +151,7 @@ class BladeHealth:
     # What is wrong with it, each in a few words.
     problems: tuple[str, ...]
     # Its failures suggest work should stay off it.
-    suspect: bool
+    is_suspect: bool
     # When it was given a fresh start, after which its failures count again.
     cleared: float | None = None
 
@@ -184,7 +183,7 @@ def health(
     for blade in blades:
         on_it = tuple(blamed.get(blade.name, []))
         jobs = Counter(f.jid for f in on_it)
-        suspect = (len(on_it) >= SUSPECT_FAILURES and len(jobs) >= SUSPECT_JOBS) or (
+        is_suspect = (len(on_it) >= SUSPECT_FAILURES and len(jobs) >= SUSPECT_JOBS) or (
             bool(jobs) and max(jobs.values()) >= SUSPECT_FAILURES_ONE_JOB
         )
         found.append(
@@ -193,7 +192,7 @@ def health(
                 on_it,
                 passed[blade.name],
                 _problems(blade, on_it, now),
-                suspect,
+                is_suspect,
                 cleared.get(blade.name),
             )
         )

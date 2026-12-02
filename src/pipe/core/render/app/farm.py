@@ -8,15 +8,8 @@ from pathlib import Path
 from Qt import QtCore, QtGui, QtWidgets
 
 from pipe.core import tractor
-from pipe.core.tractor import (
-    ERROR,
-    PAUSED,
-    RENDERING,
-    WAITING,
-    FarmError,
-    Job,
-)
-from pipe.core.render.app import background, theme, widgets
+from pipe.core.tractor import ERROR, PAUSED, RENDERING, WAITING, FarmError, Job
+from pipe.core.render.app import background, job_status, theme, widgets
 from pipe.core.render.app.job_menu import JobMenu
 from pipe.core.render.app.job_tasks import JobTasks
 from pipe.core.render.app.login import shared_login
@@ -25,14 +18,14 @@ from pipe.core.render.app.size_graph import SizeGraphDialog
 _DATA_ROLE = QtCore.Qt.UserRole
 # The jobs table's Sent column.
 _SENT = 3
-# A job's whole row: (text, background or None). Errored and active jobs
-# stand out; done and waiting ones step back.
+# A job's whole row by its status' first word: (text, background or None).
+# Errored and active jobs stand out; done and waiting ones step back.
 _JOB_ROWS: dict[str, tuple[str, str | None]] = {
     ERROR: (theme.DANGER_COLOR, theme.DANGER_FILL),
     RENDERING: (theme.SUCCESS, theme.SUCCESS_FILL),
     PAUSED: (theme.WARNING, None),
     WAITING: (theme.DIM_TEXT, None),
-    "Done": (theme.DISABLED_TEXT, None),
+    job_status.DONE: (theme.DISABLED_TEXT, None),
 }
 
 
@@ -185,7 +178,7 @@ class FarmTab(QtWidgets.QWidget):
                     sent,
                     f"{job.done}/{job.total}",
                     str(job.errors or ""),
-                    job.status,
+                    job_status.text(job),
                 ]
             )
             item.setData(0, _DATA_ROLE, job)
@@ -194,7 +187,7 @@ class FarmTab(QtWidgets.QWidget):
                 widgets.SORT_ROLE,
                 job.spooled.timestamp() if job.spooled else 0.0,
             )
-            _color_row(item, *_JOB_ROWS.get(job.status, (theme.DIM_TEXT, None)))
+            _color_row(item, *_JOB_ROWS[job_status.words(job)[0]])
             self._jobs.addTopLevelItem(item)
             if job.jid == chosen:
                 current = item
@@ -211,8 +204,7 @@ class FarmTab(QtWidgets.QWidget):
             item.setSelected(item.data(0, _DATA_ROLE).jid in selected)
         self._jobs.blockSignals(False)
         self._enable()
-        for column in range(self._jobs.columnCount()):
-            self._jobs.resizeColumnToContents(column)
+        widgets.fit_columns(self._jobs)
         if current is None:
             # Its job left the list, as when archived.
             self._tasks.show_job(None)

@@ -28,11 +28,11 @@ def words(job: Job) -> list[str]:
     """Its errors, if any, then where it is: 'Error', 'Rendering' for a job
     that failed some tasks and renders others."""
     found = [ERROR] if job.errors else []
-    if job.paused:
+    if job.is_paused:
         found.append(PAUSED)
     elif job.active:
         found.append(RENDERING)
-    elif job.finished:
+    elif job.is_finished:
         found.append(DONE)
     else:
         found.append(WAITING)

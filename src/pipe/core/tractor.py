@@ -77,11 +77,11 @@ class Job:
     active: int
     done: int
     errors: int
-    paused: bool
+    is_paused: bool
     # Render Send's notes, such as {"shot": "A_080", "folders": {"beauty": "..."}}.
     metadata: dict[str, Any]
     # Sent by a pipeline tool, rather than by another class on the same farm.
-    sandwich: bool = False
+    is_sandwich: bool
 
     @property
     def shot(self) -> str | None:
@@ -94,19 +94,7 @@ class Job:
         return {str(k): str(v) for k, v in self.metadata.get("folders", {}).items()}
 
     @property
-    def status(self) -> str:
-        if self.errors:
-            return ERROR
-        if self.paused:
-            return PAUSED
-        if self.done == self.total:
-            return "Done"
-        if self.active:
-            return RENDERING
-        return WAITING
-
-    @property
-    def finished(self) -> bool:
+    def is_finished(self) -> bool:
         return self.done >= self.total
 
     @property
@@ -114,7 +102,7 @@ class Job:
         """Where an unfinished job is in the queue, whatever its errors."""
         if self.active:
             return RENDERING
-        return PAUSED if self.paused else WAITING
+        return PAUSED if self.is_paused else WAITING
 
     @property
     def percent(self) -> int:
@@ -503,13 +491,8 @@ class Client:
     def _open(self) -> None:
         if self._engine.isOpen():
             return
-        try:
-            reusable = self._engine.canReuseSession()
-        except self._errors.EngineClientError as exc:
-            raise FarmError(
-                f"Could not reach Tractor at {TRACTOR_ENGINE} ({exc})."
-            ) from exc
-        if reusable:
+        # False, not an error, when the engine can't be reached.
+        if self._engine.canReuseSession():
             self.how = "session"
         else:
             self._log_in()
@@ -609,9 +592,9 @@ def _job(owner: str, data: dict[str, Any], metadata: dict[str, Any]) -> Job:
         active=active,
         done=done,
         errors=errors,
-        paused=bool(data.get("paused")),
+        is_paused=bool(data.get("paused")),
         metadata=metadata,
-        sandwich=any(_SANDWICH_ENV in str(env) for env in data.get("envkey") or []),
+        is_sandwich=any(_SANDWICH_ENV in str(env) for env in data.get("envkey") or []),
     )
 
 

@@ -15,7 +15,7 @@ from Qt import QtCore, QtWidgets
 from pipe.core import tractor
 from pipe.core.render.app import background, icons, theme, widgets
 from pipe.core.render.app.login import TractorLogin
-from pipe.core.tractor import Job, LoginRefused
+from pipe.core.tractor import Job
 
 # Listed in a confirmation, at most; the rest are counted.
 _LISTED = 12
@@ -68,8 +68,8 @@ class JobMenu(QtCore.QObject):
         menu.exec_(at)
 
     def add_actions(self, menu: QtWidgets.QMenu, jobs: list[Job]) -> None:
-        paused = [job for job in jobs if job.paused]
-        running = [job for job in jobs if not job.paused]
+        paused = [job for job in jobs if job.is_paused]
+        running = [job for job in jobs if not job.is_paused]
         if running:
             action = menu.addAction(icons.get("pause"), _label("Pause", running, jobs))
             action.setToolTip(
@@ -181,8 +181,7 @@ class JobMenu(QtCore.QObject):
         )
 
     def _failed(self, exc: Exception) -> None:
-        if isinstance(exc, LoginRefused):
-            self._login.refused()
+        self._login.forget_if_refused(exc)
         # What did happen before it stopped shows once the page reads Tractor.
         self.changed.emit(str(exc))
 

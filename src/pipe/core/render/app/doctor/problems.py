@@ -6,13 +6,12 @@ from __future__ import annotations
 
 import getpass
 import html
-from typing import Any
 
 from Qt import QtCore, QtGui, QtWidgets
 
 from pipe.core.farm_doctor.checkup import Checkup, Doctor, Problem, Settings, group
 from pipe.core.farm_doctor.policy import Action, Plan
-from pipe.core.farm_doctor.records import Paths
+from pipe.core.farm_doctor.records import RETRIED, JournalEntry, Paths
 from pipe.core.render.app import background, job_status, theme, widgets
 from pipe.core.render.app.doctor import words
 from pipe.core.render.app.doctor.tries import (
@@ -23,7 +22,6 @@ from pipe.core.render.app.doctor.tries import (
 )
 from pipe.core.render.app.job_menu import JobMenu
 from pipe.core.render.app.login import shared_login
-from pipe.core.tractor import LoginRefused
 
 _DATA_ROLE = QtCore.Qt.UserRole
 # A row's (job, how it failed), and a job's several ways of failing.
@@ -163,7 +161,7 @@ class ProblemsPane(QtWidgets.QWidget):
         if self._mine.isChecked():
             plans = [p for p in plans if p.diagnosis.job.owner == self._user]
         if self._production.isChecked():
-            plans = [p for p in plans if p.diagnosis.job.sandwich]
+            plans = [p for p in plans if p.diagnosis.job.is_sandwich]
         return plans
 
     def _fill(self) -> None:
@@ -200,8 +198,7 @@ class ProblemsPane(QtWidgets.QWidget):
             for row in (item, *(item.child(i) for i in range(item.childCount()))):
                 row.setSelected(_item_key(row) in chosen)
         self._table.blockSignals(False)
-        for column in range(self._table.columnCount()):
-            self._table.resizeColumnToContents(column)
+        widgets.fit_columns(self._table)
         held = sum(len(p.plans) for p in problems if p.first.action is Action.HOLD)
         retrying = sum(len(p.plans) for p in problems) - held
         self.summary.emit(
@@ -239,31 +236,28 @@ class ProblemsPane(QtWidgets.QWidget):
                 plans,
                 Settings(acting=True),
                 client,
-                self._paths,
                 by=f"{self._user} (Farm Doctor tab)",
             ),
             self._retried,
             self._failed,
         )
 
-    def _retried(self, entries: list[dict[str, Any]]) -> None:
-        retried = sum(1 for e in entries if e.get("result") == "retried")
-        failed = [e for e in entries if e.get("result") != "retried"]
-        text = f"Retried {widgets.count(retried, 'task')}."
+    def _retried(self, entries: list[JournalEntry]) -> None:
+        failed = [e for e in entries if e.result != RETRIED]
+        text = f"Retried {widgets.count(len(entries) - len(failed), 'task')}."
         if failed:
-            text += f" {len(failed)} not: {words.result_words(str(failed[0].get('result')))}"
+            text += f" {len(failed)} not: {words.result_words(failed[0].result)}"
         self.message.emit(text)
         self._enable()
         self.retried.emit()
 
     def _failed(self, exc: Exception) -> None:
-        if isinstance(exc, LoginRefused):
-            self._login.refused()
+        self._login.forget_if_refused(exc)
         self.message.emit(str(exc))
         self._enable()
 
     def _confirm_held(self, held: list[Plan]) -> bool:
-        reasons = sorted({words.why(p.diagnosis) for p in held})
+        reasons = sorted({p.diagnosis.artist_why for p in held})
         answer = QtWidgets.QMessageBox.question(
             self,
             "Retry Anyway",
@@ -333,7 +327,7 @@ def _row(problem: Problem, title: str) -> QtWidgets.QTreeWidgetItem:
             "",
             job.owner if title else "",
             str(len(problem.plans)),
-            words.cause_label(d.latest.cause.key),
+            d.latest.cause.artist_label,
             words.ACTION_WORDS[first.action] + when,
             str(max(p.diagnosis.attempts for p in problem.plans)),
             ", ".join(d.same_way_blades[-4:]),
@@ -346,7 +340,7 @@ def _row(problem: Problem, title: str) -> QtWidgets.QTreeWidgetItem:
         # The job's, so once on its row and not on each way it failed.
         job_status.show(item, _STATUS, job)
     item.setForeground(_NEXT, QtGui.QBrush(QtGui.QColor(_ACTION_COLORS[first.action])))
-    item.setToolTip(_PROBLEM, words.why(d))
+    item.setToolTip(_PROBLEM, d.artist_why)
     return item
 
 
@@ -355,9 +349,8 @@ def _describe(problem: Problem) -> str:
     first = problem.first
     d = first.diagnosis
     latest = d.latest
-    label, advice = words.cause_words(latest.cause.key)
-    why = words.why(d)
-    extra = "" if why == advice else f"<p>{html.escape(why)}</p>"
+    label, advice = latest.cause.artist_label, latest.cause.artist_advice
+    extra = "" if d.artist_why == advice else f"<p>{html.escape(d.artist_why)}</p>"
     tasks = ", ".join(html.escape(p.diagnosis.task.title) for p in problem.plans[:30])
     if len(problem.plans) > 30:
         tasks += f" and {len(problem.plans) - 30} more"

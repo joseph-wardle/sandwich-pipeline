@@ -7,13 +7,12 @@ blade until a person fixes the scene, the disk or the job. Those are the ones
 worth a person's time; retrying them only fills the log.
 
 Causes are checked in `_RULES`' order, most specific first. To teach the
-doctor a new failure, add a `Cause` and a `_Rule` for it, using text from a
-real log.
+doctor a new failure, add a `Cause` to `CAUSES` and a `_Rule` for it, using
+text from a real log.
 """
 
 from __future__ import annotations
 
-import enum
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -26,22 +25,17 @@ MAX_ATTEMPTS = 20
 _EVIDENCE_CHARACTERS = 300
 
 
-class Remedy(enum.Enum):
-    # It will likely pass on another try, as it is.
-    RETRY = "retry"
-    # The blade is at fault, so it should pass on another blade.
-    ELSEWHERE = "elsewhere"
-    # It fails the same way anywhere until a person fixes something.
-    PERSON = "person"
-
-
 @dataclass(frozen=True)
 class Cause:
     key: str
+    # For TDs: the doctor's log and journal.
     label: str
-    remedy: Remedy
-    # What it means and what a person can do, in a sentence or two.
     advice: str
+    # For artists: the Rancher window.
+    artist_label: str
+    artist_advice: str
+    # It fails the same way anywhere until a person fixes something.
+    needs_person: bool
     # How many different blades may fail the same way before the task itself,
     # not the blades, is judged at fault. None when it never is, as the cause
     # lies with the farm.
@@ -55,32 +49,41 @@ class Cause:
 DISK_QUOTA = Cause(
     "disk_quota",
     "Disk quota exceeded",
-    Remedy.PERSON,
     "The disk quota of the folder it writes is full. Free space there, then retry.",
-    blade_limit=1,
+    "Disk Quota Exceeded",
+    "The folder it saves to has used up its storage limit (quota). Free up "
+    "space there, then retry.",
+    needs_person=True,
+    blade_limit=None,
     blames_blade=False,
 )
 SHARED_DISK_FULL = Cause(
     "shared_disk_full",
     "Out of disk space",
-    Remedy.PERSON,
     "The shared disk it writes to is full. Free space there, then retry.",
-    blade_limit=1,
+    "Shared drive is full",
+    "The shared drive it saves to is full. Free up space there, then retry.",
+    needs_person=True,
+    blade_limit=None,
     blames_blade=False,
 )
 BLADE_DISK_FULL = Cause(
     "blade_disk_full",
     "Blade out of disk space",
-    Remedy.ELSEWHERE,
     "The blade's own disk is full. It should pass on another blade.",
+    "Machine's disk is full",
+    "The farm machine's own disk is full. It should work on another machine.",
+    needs_person=False,
     blade_limit=4,
     blames_blade=True,
 )
 LICENSE = Cause(
     "license",
     "No license free",
-    Remedy.RETRY,
     "Every license was in use for a moment. It passes once one is free.",
+    "No license available",
+    "Every license was in use for a moment. It works once one frees up.",
+    needs_person=False,
     blade_limit=None,
     blames_blade=False,
     cooldown=300.0,
@@ -88,96 +91,145 @@ LICENSE = Cause(
 COOK_ERROR = Cause(
     "cook_error",
     "Houdini couldn't cook the scene",
-    Remedy.PERSON,
     "A node in the hip errors. Fix the node Houdini names, then retry or send again.",
-    blade_limit=1,
+    "Error in the Houdini scene",
+    "A node in the hip file has an error, shown below. Fix it, then retry or "
+    "send again.",
+    needs_person=True,
+    blade_limit=None,
     blames_blade=False,
 )
 OUT_OF_MEMORY = Cause(
     "out_of_memory",
     "Ran out of memory",
-    Remedy.ELSEWHERE,
     "It was killed for using more memory than the blade had free. It should pass "
     "on a blade with more free memory.",
+    "Ran out of memory",
+    "It needed more memory than the machine had free. It should work on a "
+    "machine with more free memory.",
+    needs_person=False,
     blade_limit=None,
     blames_blade=True,
 )
 LOST = Cause(
     "lost",
     "Blade lost the command",
-    Remedy.ELSEWHERE,
     "The blade went away before the command finished, as when it reboots or its "
     "blade service is killed for memory. It should pass on another blade.",
+    "Machine crashed (Lost the command)",
+    "The machine went down partway through, often from running out of memory. "
+    "It should work on another machine.",
+    needs_person=False,
     blade_limit=None,
     blames_blade=True,
 )
 CRASH = Cause(
     "crash",
     "Crashed",
-    Remedy.RETRY,
     "The program crashed. Crashes like this usually pass on another try.",
+    "Crashed",
+    "The renderer or Houdini crashed. This usually works on the next try.",
+    needs_person=False,
     blade_limit=None,
     blames_blade=True,
 )
 GPU = Cause(
     "gpu",
     "GPU error",
-    Remedy.ELSEWHERE,
     "The blade's GPU failed or ran out of memory. It should pass on another blade.",
+    "Graphics card error",
+    "The machine's graphics card failed or ran out of memory. It should work on "
+    "another machine.",
+    needs_person=False,
     blade_limit=4,
     blames_blade=True,
 )
 STORAGE = Cause(
     "storage",
     "Lost touch with the file server",
-    Remedy.ELSEWHERE,
     "The blade couldn't read or write the shared disk. It should pass on another blade.",
+    "Couldn't reach the shared drive",
+    "The machine lost its connection to the shared drive. It should work on "
+    "another machine.",
+    needs_person=False,
     blade_limit=None,
     blames_blade=True,
 )
 COMMAND_NOT_FOUND = Cause(
     "command_not_found",
     "A program it runs is missing",
-    Remedy.ELSEWHERE,
     "The blade lacks a program the command runs. If every blade lacks it, the "
     "job's environment is wrong.",
+    "Software missing on the machine",
+    "The machine is missing a program the task runs. If every machine is "
+    "missing it, the job was set up wrong: tell a TD.",
+    needs_person=False,
     blade_limit=3,
     blames_blade=True,
 )
 MISSING_FILE = Cause(
     "missing_file",
     "A file it reads is missing",
-    Remedy.RETRY,
     "It couldn't find a file. If it fails on several blades, the file really is "
     "missing: publish or fix the path, then retry.",
+    "A file is missing",
+    "It couldn't find a file it needs. If that happens on several machines, the "
+    "file really is missing: publish it or fix the path, then retry.",
+    needs_person=False,
     blade_limit=2,
     blames_blade=False,
 )
 PYTHON_ERROR = Cause(
     "python_error",
     "Python error",
-    Remedy.RETRY,
     "A pipeline script raised an error. If it fails on several blades, the "
     "script or the scene needs a fix.",
+    "Pipeline script error",
+    "A pipeline script hit an error. If it happens on several machines, the "
+    "scene or the script needs fixing: tell a TD if it isn't yours.",
+    needs_person=False,
     blade_limit=3,
     blames_blade=False,
 )
 STOPPED = Cause(
     "stopped",
     "Stopped by Tractor",
-    Remedy.RETRY,
     "Tractor stopped it, as when someone retries, kills or ejects it, or its blade "
     "is nimbied. It passes on another try.",
+    "Stopped",
+    "It was stopped partway, as when someone retries or kills it, or someone "
+    "sits down at the machine. It works on the next try.",
+    needs_person=False,
     blade_limit=None,
     blames_blade=False,
 )
 UNKNOWN = Cause(
     "unknown",
     "Failed",
-    Remedy.RETRY,
     "The doctor doesn't know this failure. Read the log.",
+    "Unrecognized error",
+    "The Farm Doctor doesn't recognize this error. Read the log below.",
+    needs_person=False,
     blade_limit=4,
     blames_blade=False,
+)
+
+CAUSES = (
+    DISK_QUOTA,
+    SHARED_DISK_FULL,
+    BLADE_DISK_FULL,
+    LICENSE,
+    COOK_ERROR,
+    OUT_OF_MEMORY,
+    LOST,
+    CRASH,
+    GPU,
+    STORAGE,
+    COMMAND_NOT_FOUND,
+    MISSING_FILE,
+    PYTHON_ERROR,
+    STOPPED,
+    UNKNOWN,
 )
 
 
@@ -276,12 +328,6 @@ class Finding:
         return f"{self.cause.key}:{_normalized(self.evidence)}"
 
 
-class Verdict(enum.Enum):
-    RETRY = "Retry"
-    RETRY_ELSEWHERE = "Retry on another blade"
-    PERSON = "Needs a person"
-
-
 @dataclass(frozen=True)
 class Diagnosis:
     job: Job
@@ -290,9 +336,11 @@ class Diagnosis:
     findings: tuple[Finding, ...]
     # Every attempt, passed or failed.
     attempts: int
-    verdict: Verdict
-    # Why, in a sentence for a person.
+    # Retrying won't help until a person fixes something.
+    needs_person: bool
+    # Why, in a sentence for a TD and for an artist.
     why: str
+    artist_why: str
 
     @property
     def latest(self) -> Finding:
@@ -351,34 +399,35 @@ def diagnose(job: Job, task: Task, attempts: list[Attempt]) -> Diagnosis:
             "",
         )
         findings.append(classify(stand_in, task.exit_code))
-    verdict, why = _verdict(tuple(findings), max(len(attempts), 1))
-    return Diagnosis(job, task, tuple(findings), max(len(attempts), 1), verdict, why)
+    count = max(len(attempts), 1)
+    return Diagnosis(job, task, tuple(findings), count, *_verdict(findings, count))
 
 
-def _verdict(findings: tuple[Finding, ...], attempts: int) -> tuple[Verdict, str]:
+def _verdict(findings: list[Finding], attempts: int) -> tuple[bool, str, str]:
+    """Whether it needs a person, and why, for a TD and for an artist."""
     latest = findings[-1]
     cause = latest.cause
     same_way = _distinct(
         f.attempt.blade for f in findings if f.signature == latest.signature
     )
-    if cause.remedy is Remedy.PERSON:
-        return Verdict.PERSON, f"{cause.label}. {cause.advice}"
+    if cause.needs_person:
+        return True, f"{cause.label}. {cause.advice}", cause.artist_advice
     if cause.blade_limit is not None and len(same_way) >= cause.blade_limit:
-        return Verdict.PERSON, (
+        return (
+            True,
             f"Failed the same way on {len(same_way)} different blades, so the task "
-            f"itself is at fault: {cause.label.lower()}."
+            f"itself is at fault: {cause.label.lower()}.",
+            f"It failed the same way on {len(same_way)} different machines, "
+            "so the problem is in the task, not the machines.",
         )
     if attempts >= MAX_ATTEMPTS:
         return (
-            Verdict.PERSON,
+            True,
             f"Still failing after {attempts} attempts: {cause.label.lower()}.",
+            f"It's still failing after {attempts} tries.",
         )
-    if cause.remedy is Remedy.ELSEWHERE:
-        return (
-            Verdict.RETRY_ELSEWHERE,
-            f"{cause.label} ({latest.attempt.blade}). {cause.advice}",
-        )
-    return Verdict.RETRY, f"{cause.label}. {cause.advice}"
+    where = f" ({latest.attempt.blade})" if cause.blames_blade else ""
+    return False, f"{cause.label}{where}. {cause.advice}", cause.artist_advice
 
 
 def _no_space(text: str) -> Cause:

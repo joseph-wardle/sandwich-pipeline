@@ -21,11 +21,12 @@ from pipe.core.farm_doctor.blades import (
     Failure,
 )
 from pipe.core.farm_doctor.checkup import PIN_SECONDS, Checkup
+from pipe.core.farm_doctor.diagnose import LOST
 from pipe.core.farm_doctor.records import Paths
 from pipe.core.render.app import background, theme, widgets
 from pipe.core.render.app.doctor import labs, words
 from pipe.core.render.app.doctor.lab_map import LabMapWindow
-from pipe.core.render.app.doctor.lost import LOST, LostReport, read_lost, why_lost
+from pipe.core.render.app.doctor.lost import LostReport, read_lost, why_lost
 from pipe.core.render.app.doctor.tries import (
     TriesPanel,
     download_logs,
@@ -33,7 +34,6 @@ from pipe.core.render.app.doctor.tries import (
     machine_tries,
 )
 from pipe.core.render.app.login import shared_login
-from pipe.core.tractor import LoginRefused
 
 _DATA_ROLE = QtCore.Qt.UserRole
 # Columns that are colored or carry tooltips.
@@ -180,7 +180,7 @@ class MachinesPane(QtWidgets.QWidget):
         rows = sorted(
             healths,
             key=lambda h: (
-                not h.suspect,
+                not h.is_suspect,
                 -len(h.failures),
                 not h.problems,
                 h.blade.name,
@@ -196,8 +196,7 @@ class MachinesPane(QtWidgets.QWidget):
             if health.blade.name == chosen:
                 self._table.setCurrentItem(item)
         self._table.blockSignals(False)
-        for column in range(self._table.columnCount()):
-            self._table.resizeColumnToContents(column)
+        widgets.fit_columns(self._table)
         self._chosen()
 
     def _row(self, health: BladeHealth) -> QtWidgets.QTreeWidgetItem:
@@ -220,7 +219,7 @@ class MachinesPane(QtWidgets.QWidget):
                 blade.gpu.split(",")[0],
             ]
         )
-        if health.suspect:
+        if health.is_suspect:
             for column in range(item.columnCount()):
                 item.setForeground(
                     column, QtGui.QBrush(QtGui.QColor(theme.DANGER_COLOR))
@@ -547,8 +546,7 @@ class MachinesPane(QtWidgets.QWidget):
         background.run(change, changed, self._failed)
 
     def _failed(self, exc: Exception) -> None:
-        if isinstance(exc, LoginRefused):
-            self._login.refused()
+        self._login.forget_if_refused(exc)
         self.message.emit(str(exc))
 
 
@@ -566,7 +564,7 @@ def _describe(
     flagged = (
         f"<p><b style='color:{theme.DANGER_COLOR}'>Flagged:</b> it failed tasks from "
         f"{widgets.count(health.jobs, 'job')}, so retries avoid it.</p>"
-        if health.suspect
+        if health.is_suspect
         else ""
     )
     reported = (
@@ -621,7 +619,7 @@ def _describe(
 
 def _lost(health: BladeHealth) -> frozenset[str]:
     """The machine's failures that were tasks lost with it."""
-    return frozenset(f.key for f in health.failures if f.cause == LOST)
+    return frozenset(f.key for f in health.failures if f.cause == LOST.key)
 
 
 def _failed_note(health: BladeHealth) -> str:

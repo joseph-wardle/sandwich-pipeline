@@ -123,7 +123,7 @@ class OverviewPage(QtWidgets.QWidget):
         background.run(tractor.all_jobs, self._read, self._failed)
 
     def _read(self, jobs: list[Job]) -> None:
-        self._jobs = tractor.queue_order([job for job in jobs if not job.finished])
+        self._jobs = tractor.queue_order([job for job in jobs if not job.is_finished])
         self._fill()
         rendering = [j for j in self._jobs if j.queue_status == RENDERING]
         waiting = [j for j in self._jobs if j.queue_status == WAITING]
@@ -190,8 +190,7 @@ class OverviewPage(QtWidgets.QWidget):
         self._tasks.show_job(
             current.data(0, _DATA_ROLE) if current is not None else None, keep_log=True
         )
-        for column in range(len(_COLUMNS)):
-            self._table.resizeColumnToContents(column)
+        widgets.fit_columns(self._table)
         self._table.setColumnWidth(_PROGRESS, 110)
 
     def _job_chosen(self) -> None:

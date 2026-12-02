@@ -24,7 +24,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
-from pipe.core.farm_doctor.diagnose import OUT_OF_MEMORY, Diagnosis, Verdict
+from pipe.core.farm_doctor.diagnose import OUT_OF_MEMORY, Diagnosis
 
 # Seconds to wait after a task's last attempt before the doctor retries it,
 # by how many attempts it has had. Past the end of the list, the last applies.
@@ -95,9 +95,9 @@ def plan(
     Blades in hyperfocus, `focused`, are never avoided: they're being tested.
     """
     job = diagnosis.job
-    if diagnosis.verdict is Verdict.PERSON:
+    if diagnosis.needs_person:
         return Plan(diagnosis, Action.HOLD, diagnosis.why)
-    if job.paused:
+    if job.is_paused:
         return Plan(diagnosis, Action.HOLD, "Its job is paused.")
     cause = diagnosis.latest.cause
     last = diagnosis.latest.attempt

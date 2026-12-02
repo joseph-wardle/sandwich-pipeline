@@ -21,7 +21,7 @@ _TIMEOUT_SECONDS = 60
 log = logging.getLogger(__name__)
 
 
-def load() -> tuple[str, str] | None:
+def _load() -> tuple[str, str] | None:
     """The remembered (user, password), or None when there is none to use."""
     user = str(widgets.settings().value(_USER_KEY, "") or "")
     if not user:
@@ -30,7 +30,7 @@ def load() -> tuple[str, str] | None:
     return (user, password) if password else None
 
 
-def save(user: str, password: str) -> bool:
+def _save(user: str, password: str) -> bool:
     """Remember the login; False when there is no keyring to keep it in."""
     if (
         _secret_tool(
@@ -43,8 +43,7 @@ def save(user: str, password: str) -> bool:
     return True
 
 
-def forget() -> None:
-    """Remove the remembered login, such as one Tractor refused."""
+def _forget_remembered() -> None:
     settings = widgets.settings()
     if user := str(settings.value(_USER_KEY, "") or ""):
         _secret_tool("clear", *_SERVICE, "user", user)
@@ -120,7 +119,7 @@ class TractorLogin(QtCore.QObject):
         else for one asked for; None if the artist cancels."""
         if self._client is None:
             # Read only when needed: the keyring may ask to be unlocked.
-            login = load() or self._ask(parent, owners, doing)
+            login = _load() or self._ask(parent, owners, doing)
             if login is None:
                 return None
             user, password = login
@@ -135,13 +134,14 @@ class TractorLogin(QtCore.QObject):
         if user := self.user():
             tractor.forget_session(user)
         self._client = None
-        forget()
+        _forget_remembered()
         self.changed.emit()
 
-    def refused(self) -> None:
-        """Ask again next time rather than repeat a wrong password, which also
-        drops a remembered one, such as after a password change."""
-        self.forget()
+    def forget_if_refused(self, exc: Exception) -> None:
+        """After Tractor refused the password, ask again next time rather than
+        repeat it, which also drops a remembered one, as after a password change."""
+        if isinstance(exc, tractor.LoginRefused):
+            self.forget()
 
     def _ask(
         self, parent: QtWidgets.QWidget, owners: list[str], doing: str
@@ -150,7 +150,7 @@ class TractorLogin(QtCore.QObject):
         if not dialog.exec_():
             return None
         login = dialog.login()
-        if dialog.remember() and not save(*login):
+        if dialog.remember() and not _save(*login):
             self.note.emit(
                 "No keyring on this computer, so the login lasts until the window closes"
             )

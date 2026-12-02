@@ -9,12 +9,11 @@ from dataclasses import dataclass
 
 from pipe.core import tractor
 from pipe.core.farm_doctor.blades import BladeHealth
+from pipe.core.farm_doctor.diagnose import LOST
 from pipe.core.render.app import widgets
 from pipe.core.render.app.doctor import words
 from pipe.core.render.app.doctor.tries import log_request
 
-# The cause the doctor gives a task its machine lost (exit code 223).
-LOST = "lost"
 # husk's progress stamp, "[16:02:43/0:00]": the time, then how long it has rendered.
 _HUSK_TIMER = re.compile(r"\[\d\d:\d\d:\d\d/(\d+):(\d\d)\]")
 
@@ -37,7 +36,7 @@ class LostReport:
 
 def read_lost(health: BladeHealth) -> LostReport:
     """On a pool thread: what the logs of the machine's lost tasks show."""
-    failures = [f for f in health.failures if f.cause == LOST]
+    failures = [f for f in health.failures if f.cause == LOST.key]
     wanted = {f.key for f in failures}
     lost = []
     for request in {r for f in failures if (r := log_request(f))}:
@@ -75,7 +74,7 @@ def _doing(text: str) -> str:
 
 def why_lost(health: BladeHealth, report: LostReport | None) -> str:
     """Why the machine lost its tasks, as far as their logs and Tractor show."""
-    failures = [f for f in health.failures if f.cause == LOST]
+    failures = [f for f in health.failures if f.cause == LOST.key]
     if not failures:
         return ""
     heading = (

@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import time
-from typing import Any
 
 from Qt import QtGui, QtWidgets
 
-from pipe.core.farm_doctor.records import Paths
+from pipe.core.farm_doctor.records import RETRIED, JournalEntry, Paths
 from pipe.core.render.app import theme, widgets
 from pipe.core.render.app.doctor import words
 
@@ -27,31 +26,30 @@ class ActivityPane(QtWidgets.QWidget):
         layout.addWidget(self._table, 1)
         layout.addWidget(hint)
 
-    def show_journal(self, journal: list[dict[str, Any]]) -> None:
+    def show_journal(self, journal: list[JournalEntry]) -> None:
         self._table.clear()
         for entry in reversed(journal):
             self._table.addTopLevelItem(_row(entry))
-        for column in range(self._table.columnCount()):
-            self._table.resizeColumnToContents(column)
+        widgets.fit_columns(self._table)
 
 
-def _row(entry: dict[str, Any]) -> QtWidgets.QTreeWidgetItem:
-    steered = [str(s.get("after")) for s in entry.get("services") or []]
-    result = str(entry.get("result", ""))
+def _row(entry: JournalEntry) -> QtWidgets.QTreeWidgetItem:
+    steered = [s.after for s in entry.services]
+    result = entry.result
     item = widgets.SortableItem(
         [
-            time.strftime("%b %d %H:%M", time.localtime(entry.get("when", 0))),
-            words.who(str(entry.get("by", "doctor"))),
+            time.strftime("%b %d %H:%M", time.localtime(entry.when)),
+            words.who(entry.by),
             words.result_words(result),
-            f"{entry.get('jid')}  {entry.get('job', '')}",
-            str(entry.get("task", "")),
-            str(entry.get("owner", "")),
-            words.cause_label(words.KEY_OF_LABEL.get(str(entry.get("cause", "")), "")),
+            f"{entry.jid}  {entry.job}",
+            entry.task,
+            entry.owner,
+            words.journal_cause(entry.cause),
             words.kept_off(" ".join(steered)),
         ]
     )
-    item.setData(0, widgets.SORT_ROLE, float(entry.get("when", 0)))
-    if result == "retried":
+    item.setData(0, widgets.SORT_ROLE, entry.when)
+    if result == RETRIED:
         color = theme.SUCCESS
     elif result.startswith("failed"):
         color = theme.DANGER_COLOR

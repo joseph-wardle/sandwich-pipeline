@@ -32,8 +32,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -57,9 +58,8 @@ _STALE_SECONDS = 15 * 60
 class Paths:
     config: Path
     state: Path
-    # Where anyone asks for fresh starts and hyperfocus, and notes nimbys;
-    # without it, the doctor's own state folder.
-    shared: Path | None = None
+    # Where anyone asks for fresh starts and hyperfocus, and notes nimbys.
+    shared: Path
 
     @property
     def password(self) -> Path:
@@ -83,21 +83,16 @@ class Paths:
         return self.state / "history.jsonl"
 
     @property
-    def requests(self) -> Path:
-        """Where fresh starts, hyperfocus and nimbys are noted."""
-        return self.shared or self.state
-
-    @property
     def cleared(self) -> Path:
-        return self.requests / "cleared.json"
+        return self.shared / "cleared.json"
 
     @property
     def focus(self) -> Path:
-        return self.requests / "focus.json"
+        return self.shared / "focus.json"
 
     @property
     def nimbied(self) -> Path:
-        return self.requests / "nimbied.json"
+        return self.shared / "nimbied.json"
 
     @property
     def pins(self) -> Path:
@@ -121,23 +116,66 @@ def default_paths() -> Paths:
     )
 
 
-def write_journal(paths: Paths, entry: dict[str, Any]) -> None:
+# A journal entry's result when the task was retried for real.
+RETRIED = "retried"
+
+
+@dataclass(frozen=True)
+class ServiceChange:
+    """A command's service key, before and after the doctor steered it."""
+
+    cid: int
+    before: str
+    after: str
+
+
+@dataclass
+class JournalEntry:
+    """A retry, or another change to a task, made or only noted."""
+
+    jid: int
+    tid: int
+    job: str
+    task: str
+    # "doctor", or the person who asked from the window or the command line.
+    by: str
+    acting: bool
+    reason: str
+    result: str = ""
+    owner: str = ""
+    attempts: int = 0
+    # The cause's label, as the doctor words it.
+    cause: str = ""
+    blade: str = ""
+    evidence: str = ""
+    # The machine in hyperfocus the task was sent to.
+    pin: str | None = None
+    services: list[ServiceChange] = field(default_factory=list)
+    when: float = field(default_factory=time.time)
+    host: str = field(default_factory=socket.gethostname)
+
+
+def write_journal(paths: Paths, entry: JournalEntry) -> None:
     paths.state.mkdir(parents=True, exist_ok=True)
     with paths.journal.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(entry) + "\n")
+        file.write(json.dumps(asdict(entry)) + "\n")
 
 
-def read_journal(paths: Paths, lines: int = JOURNAL_LINES) -> list[dict[str, Any]]:
+def read_journal(paths: Paths, lines: int = JOURNAL_LINES) -> list[JournalEntry]:
     """The journal's last `lines` entries, oldest first."""
     try:
         text = paths.journal.read_text(encoding="utf-8")
     except OSError:
         return []
+    known = {f.name for f in fields(JournalEntry)}
     entries = []
     for line in text.splitlines()[-lines:]:
         try:
-            entries.append(json.loads(line))
-        except ValueError:
+            data = json.loads(line)
+            services = [ServiceChange(**s) for s in data.pop("services", None) or []]
+            kept = {k: v for k, v in data.items() if k in known}
+            entries.append(JournalEntry(**kept, services=services))
+        except (ValueError, TypeError, AttributeError):
             log.warning(
                 "Skipped an unreadable line of the doctor's journal: %r", line[:200]
             )
@@ -237,7 +275,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _write_json(paths: Paths, path: Path, data: dict[str, Any]) -> None:
     folder = path.parent
-    shared = paths.shared is not None and folder == paths.shared
+    shared = folder == paths.shared
     if shared and not folder.exists():
         folder.mkdir(parents=True)
         _share(folder, 0o2770)
