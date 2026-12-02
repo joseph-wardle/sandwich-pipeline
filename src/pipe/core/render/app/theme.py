@@ -53,6 +53,11 @@ BORDER_STRONG = "#454851"
 _ALTERNATE = "#1d1e22"
 _RAISED_HOVER = "#363940"
 _PRESSED = "#24262b"
+_HOVER_BORDER = "#5a5e68"
+_DISABLED_FILL = "#232429"
+_DISABLED_FIELD = "#1c1d21"
+_PRIMARY_DISABLED = "#2a3448"
+_TOOLTIP_FILL = "#101113"
 
 _SHOTS_SHADE = "#191a1d"
 _PARMS_SHADE = "#222328"
@@ -72,7 +77,7 @@ def _style() -> str:
     opened = icons.file("chevron-down", DIM_TEXT)
     return f"""
 * {{ outline: 0; }}
-QToolTip {{ color: {TEXT}; background-color: #101113; border: 1px solid {BORDER_STRONG};
+QToolTip {{ color: {TEXT}; background-color: {_TOOLTIP_FILL}; border: 1px solid {BORDER_STRONG};
     border-radius: 4px; padding: 5px 7px; }}
 
 QWidget#{SHOTS}, QWidget#{SHOTS} QTreeWidget {{ background-color: {_SHOTS_SHADE}; }}
@@ -89,15 +94,15 @@ QFrame#{CARD} {{ background-color: {RAISED}; border: 1px solid {BORDER}; border-
 /* ---- buttons ---- */
 QPushButton {{ background-color: {RAISED}; color: {TEXT}; border: 1px solid {BORDER_STRONG};
     border-radius: 6px; padding: 5px 12px; min-height: 18px; }}
-QPushButton:hover {{ background-color: {_RAISED_HOVER}; border-color: #565a64; }}
+QPushButton:hover {{ background-color: {_RAISED_HOVER}; border-color: {_HOVER_BORDER}; }}
 QPushButton:pressed {{ background-color: {_PRESSED}; }}
-QPushButton:disabled {{ color: {DISABLED_TEXT}; background-color: #232429; border-color: {BORDER}; }}
+QPushButton:disabled {{ color: {DISABLED_TEXT}; background-color: {_DISABLED_FILL}; border-color: {BORDER}; }}
 QPushButton:focus {{ border-color: {ACCENT}; }}
 QPushButton[role="{PRIMARY}"] {{ background-color: {ACCENT}; border-color: {ACCENT};
     color: {BRIGHT_TEXT}; font-weight: 600; padding: 6px 16px; }}
 QPushButton[role="{PRIMARY}"]:hover {{ background-color: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}
 QPushButton[role="{PRIMARY}"]:pressed {{ background-color: {ACCENT_PRESSED}; }}
-QPushButton[role="{PRIMARY}"]:disabled {{ background-color: #2a3448; border-color: #2a3448;
+QPushButton[role="{PRIMARY}"]:disabled {{ background-color: {_PRIMARY_DISABLED}; border-color: {_PRIMARY_DISABLED};
     color: #6f7d96; }}
 QPushButton[role="{QUIET}"] {{ background-color: transparent; border-color: transparent; }}
 QPushButton[role="{QUIET}"]:hover {{ background-color: {_RAISED_HOVER}; }}
@@ -107,18 +112,20 @@ QPushButton[role="{DANGER}"]:hover {{ background-color: {DANGER_FILL}; border-co
 
 QToolButton {{ background-color: {RAISED}; color: {TEXT}; border: 1px solid {BORDER_STRONG};
     border-radius: 6px; padding: 3px 7px; }}
-QToolButton:hover {{ background-color: {_RAISED_HOVER}; border-color: #565a64; }}
+QToolButton:hover {{ background-color: {_RAISED_HOVER}; border-color: {_HOVER_BORDER}; }}
 QToolButton[autoRaise="true"] {{ background-color: transparent; border-color: transparent; }}
 QToolButton[autoRaise="true"]:hover {{ background-color: {_RAISED_HOVER}; }}
 QToolButton:pressed {{ background-color: {_PRESSED}; }}
 QToolButton:checked {{ background-color: {ACCENT_MUTED}; border-color: {ACCENT}; }}
 QToolButton:disabled {{ color: {DISABLED_TEXT}; }}
 QToolButton::menu-indicator {{ image: none; }}
+QToolButton[pill="true"] {{ border-radius: 11px; padding: 2px 10px 2px 6px; }}
+QToolButton[pill="true"]:hover {{ border-color: {ACCENT_HOVER}; }}
 
 /* The top bar's pages, a segmented control. */
 QToolButton[nav="true"] {{ color: {DIM_TEXT}; padding: 6px 14px; font-weight: 600;
     background-color: transparent; border-color: transparent; }}
-QToolButton[nav="true"]:hover {{ color: {TEXT}; background-color: #24262b; }}
+QToolButton[nav="true"]:hover {{ color: {TEXT}; background-color: {_PRESSED}; }}
 QToolButton[nav="true"]:checked {{ color: {TEXT}; background-color: {RAISED};
     border: 1px solid {BORDER_STRONG}; }}
 
@@ -127,10 +134,10 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QAbstractSpinBox {{
     background-color: {BASE}; color: {TEXT}; border: 1px solid {BORDER_STRONG};
     border-radius: 5px; padding: 3px 6px; min-height: 18px;
     selection-background-color: {ACCENT}; }}
-QLineEdit:hover, QComboBox:hover, QAbstractSpinBox:hover {{ border-color: #5a5e68; }}
+QLineEdit:hover, QComboBox:hover, QAbstractSpinBox:hover {{ border-color: {_HOVER_BORDER}; }}
 QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{ border-color: {ACCENT}; }}
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {{
-    color: {DISABLED_TEXT}; background-color: #1c1d21; border-color: {BORDER}; }}
+    color: {DISABLED_TEXT}; background-color: {_DISABLED_FIELD}; border-color: {BORDER}; }}
 QComboBox {{ padding-right: 22px; }}
 QComboBox::drop-down {{ border: none; width: 20px; subcontrol-origin: padding;
     subcontrol-position: center right; }}
@@ -147,12 +154,12 @@ QAbstractSpinBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }
 
 QCheckBox {{ spacing: 7px; }}
 QCheckBox::indicator, QGroupBox::indicator, QTreeView::indicator {{ width: 14px; height: 14px;
-    border: 1px solid #5a5e68; border-radius: 4px; background-color: {BASE}; }}
+    border: 1px solid {_HOVER_BORDER}; border-radius: 4px; background-color: {BASE}; }}
 QCheckBox::indicator:hover, QTreeView::indicator:hover {{ border-color: {ACCENT}; }}
 QCheckBox::indicator:checked, QGroupBox::indicator:checked, QTreeView::indicator:checked {{
     background-color: {ACCENT}; border-color: {ACCENT}; image: url({check}); }}
-QCheckBox::indicator:disabled {{ border-color: {BORDER}; background-color: #1c1d21; }}
-QCheckBox::indicator:checked:disabled {{ background-color: #2a3448; border-color: #2a3448; }}
+QCheckBox::indicator:disabled {{ border-color: {BORDER}; background-color: {_DISABLED_FIELD}; }}
+QCheckBox::indicator:checked:disabled {{ background-color: {_PRIMARY_DISABLED}; border-color: {_PRIMARY_DISABLED}; }}
 QCheckBox:disabled {{ color: {DISABLED_TEXT}; }}
 
 /* ---- tabs ---- */
@@ -170,7 +177,7 @@ QTreeView, QListView, QTableView, QTextBrowser, QPlainTextEdit, QTextEdit {{
     border: 1px solid {BORDER}; border-radius: 6px;
     selection-background-color: {ACCENT_MUTED}; selection-color: {TEXT}; }}
 QTreeView::item {{ padding: 3px 2px; }}
-QTreeView::item:hover {{ background-color: #24262c; }}
+QTreeView::item:hover {{ background-color: {_PRESSED}; }}
 QTreeView::item:selected {{ background-color: {ACCENT_MUTED}; color: {TEXT}; }}
 QTreeView::branch {{ background: transparent; }}
 QTreeView::branch:has-children:!has-siblings:closed, QTreeView::branch:closed:has-children:has-siblings {{
@@ -210,7 +217,7 @@ QScrollBar:horizontal {{ background: transparent; height: 11px; margin: 0; }}
 QScrollBar::handle {{ background-color: #42454d; border-radius: 3px; margin: 2px; }}
 QScrollBar::handle:vertical {{ min-height: 28px; }}
 QScrollBar::handle:horizontal {{ min-width: 28px; }}
-QScrollBar::handle:hover {{ background-color: #5a5e68; }}
+QScrollBar::handle:hover {{ background-color: {_HOVER_BORDER}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
@@ -236,7 +243,7 @@ def apply(app: QtWidgets.QApplication) -> None:
         (QtGui.QPalette.WindowText, TEXT),
         (QtGui.QPalette.Base, BASE),
         (QtGui.QPalette.AlternateBase, _ALTERNATE),
-        (QtGui.QPalette.ToolTipBase, "#101113"),
+        (QtGui.QPalette.ToolTipBase, _TOOLTIP_FILL),
         (QtGui.QPalette.ToolTipText, TEXT),
         (QtGui.QPalette.Text, TEXT),
         (QtGui.QPalette.Button, RAISED),
@@ -257,7 +264,7 @@ def apply(app: QtWidgets.QApplication) -> None:
     ):
         palette.setColor(QtGui.QPalette.Disabled, role, QtGui.QColor(DISABLED_TEXT))
     palette.setColor(
-        QtGui.QPalette.Disabled, QtGui.QPalette.Button, QtGui.QColor("#232429")
+        QtGui.QPalette.Disabled, QtGui.QPalette.Button, QtGui.QColor(_DISABLED_FILL)
     )
     app.setPalette(palette)
     app.setStyleSheet(_style())

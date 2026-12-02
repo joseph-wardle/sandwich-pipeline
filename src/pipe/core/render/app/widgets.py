@@ -23,6 +23,8 @@ ICON_SIZE = QtCore.QSize(16, 16)
 # shown as "Nov 18 16:26" or a progress bar with no text.
 SORT_ROLE = QtCore.Qt.UserRole + 7
 _CHUNKS = re.compile(r"(\d+(?:\.\d+)?)")
+# A log line worth shading red.
+_ERROR_LINE = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
 # Styled buttons draw their icon flush against their text, so text beside an
 # icon starts with this.
 GAP = " "
@@ -271,6 +273,30 @@ def shortcut(
     key = kind(QtGui.QKeySequence(keys), parent)
     key.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
     key.activated.connect(action)
+
+
+def shading(
+    cursor: QtGui.QTextCursor, color: str
+) -> QtWidgets.QTextEdit.ExtraSelection:
+    """`cursor`'s lines, shaded `color` across a text box's whole width."""
+    selection = QtWidgets.QTextEdit.ExtraSelection()
+    selection.format.setBackground(QtGui.QColor(color))
+    selection.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
+    selection.cursor = cursor
+    return selection
+
+
+def error_shading(
+    log: QtWidgets.QPlainTextEdit,
+) -> list[QtWidgets.QTextEdit.ExtraSelection]:
+    """Every error line of `log`, shaded red."""
+    selections = []
+    block = log.document().begin()
+    while block.isValid():
+        if _ERROR_LINE.search(block.text()):
+            selections.append(shading(QtGui.QTextCursor(block), theme.DANGER_FILL))
+        block = block.next()
+    return selections
 
 
 def count(n: int, one: str, many: str | None = None) -> str:

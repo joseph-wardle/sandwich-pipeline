@@ -42,22 +42,12 @@ class OverviewPage(QtWidgets.QWidget):
 
     open_job = QtCore.Signal(str, int)
 
-    _table: QtWidgets.QTreeWidget
-    _tasks: JobTasks
-    _summary: QtWidgets.QLabel
-    _status: QtWidgets.QLabel
-    _show: dict[str, QtWidgets.QCheckBox]
-    _mine: QtWidgets.QCheckBox
-    _jobs: list[Job]
-    _refresher: widgets.Refresher
-    _user: str
-    _menu: JobMenu
-    # What a right-click last did, shown once with the next refreshed list.
-    _note: str
-
     def __init__(self, user: str, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self._user, self._jobs, self._note = user, [], ""
+        self._user = user
+        self._jobs: list[Job] = []
+        # What a right-click last did, shown once with the next refreshed list.
+        self._note = ""
 
         title = widgets.PageHeading(
             "activity", "Tractor Overview", "Every unfinished job on the farm"
@@ -67,14 +57,11 @@ class OverviewPage(QtWidgets.QWidget):
         self._status = QtWidgets.QLabel()
         self._status.setEnabled(False)
         refresh = widgets.button(
-            "Refresh",
-            "refresh",
-            "Ask Tractor again now",
-            clicked=self.refresh,
+            "Refresh", "refresh", "Ask Tractor again now", clicked=self.refresh
         )
 
         filters = QtWidgets.QHBoxLayout()
-        self._show = {}
+        self._show: dict[str, QtWidgets.QCheckBox] = {}
         for status in (RENDERING, WAITING, PAUSED):
             box = QtWidgets.QCheckBox(status)
             box.setChecked(status != PAUSED)
@@ -95,12 +82,12 @@ class OverviewPage(QtWidgets.QWidget):
         self._table.currentItemChanged.connect(lambda *_: self._job_chosen())
         self._tasks = JobTasks(shared_login())
         # Pause, Change Priority and Archive, on a right-click.
-        self._menu = JobMenu(self, shared_login())
-        self._menu.attach(
+        menu = JobMenu(self, shared_login())
+        menu.attach(
             self._table, lambda items: [item.data(0, _DATA_ROLE) for item in items]
         )
-        self._menu.message.connect(self._status.setText)
-        self._menu.changed.connect(self._acted)
+        menu.message.connect(self._status.setText)
+        menu.changed.connect(self._acted)
         self._tasks.message.connect(self._status.setText)
         # R retries the chosen job's errors, as on the Farm tab.
         widgets.shortcut("R", self, self._tasks.retry_errors_key)
@@ -145,7 +132,6 @@ class OverviewPage(QtWidgets.QWidget):
             f"<span style='color:{job_status.COLORS[RENDERING]}'>{len(rendering)} rendering</span>"
             f" ({frames} frames) · {len(waiting)} waiting"
         )
-        # What a right-click did, shown once with the list that reflects it.
         note, self._note = self._note, ""
         self._status.setText(
             (f"{note} · " if note else "") + f"updated {time.strftime('%H:%M:%S')}"
@@ -162,13 +148,12 @@ class OverviewPage(QtWidgets.QWidget):
                 continue
             if self._mine.isChecked() and job.owner != self._user:
                 continue
-            shot = job.shot
             sent = job.spooled.strftime("%b %d %H:%M") if job.spooled else ""
             item = widgets.SortableItem(
                 [
                     str(job.jid),
                     "",
-                    shot or "—",
+                    job.shot or "—",
                     job.title,
                     job.owner,
                     f"{job.priority:g}",
@@ -189,7 +174,7 @@ class OverviewPage(QtWidgets.QWidget):
                 item.setForeground(
                     _ERRORS, QtGui.QBrush(QtGui.QColor(theme.DANGER_COLOR))
                 )
-            if shot is None:
+            if job.shot is None:
                 item.setToolTip(
                     _SHOT, "Its shot isn't known, so it can't be opened here"
                 )
@@ -214,13 +199,12 @@ class OverviewPage(QtWidgets.QWidget):
 
     def _opened(self, item: QtWidgets.QTreeWidgetItem, _column: int) -> None:
         job: Job = item.data(0, _DATA_ROLE)
-        shot = job.shot
-        if shot is None:
+        if job.shot is None:
             self._status.setText(
                 f"Job {job.jid} names no shot, so it can't be opened here."
             )
             return
-        self.open_job.emit(shot, job.jid)
+        self.open_job.emit(job.shot, job.jid)
 
     def _acted(self, note: str) -> None:
         self._note = note

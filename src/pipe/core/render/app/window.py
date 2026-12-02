@@ -37,20 +37,6 @@ _PAGES = (
 
 
 class RenderNetworkWindow(QtWidgets.QWidget):
-    _shot_list: ShotList
-    _parms: ParmsTab
-    _publish: QtWidgets.QPushButton
-    _status_pill: QtWidgets.QToolButton
-    _tabs: QtWidgets.QTabWidget
-    _farm: FarmTab
-    _overview: OverviewPage
-    _doctor: DoctorPage
-    _pages: QtWidgets.QStackedWidget
-    _nav: QtWidgets.QButtonGroup
-    _viewer: FrameViewer
-    _versions: VersionsTab
-    _log: LogViewer
-
     def __init__(
         self,
         shots: Sequence[Shot],
@@ -108,10 +94,7 @@ class RenderNetworkWindow(QtWidgets.QWidget):
         layout.addWidget(self._build_header(admin))
         layout.addWidget(self._pages, 1)
 
-        # Qt 6 moved QShortcut from QtWidgets to QtGui.
-        shortcut = getattr(QtGui, "QShortcut", None) or QtWidgets.QShortcut
-        save = shortcut(QtGui.QKeySequence(QtGui.QKeySequence.Save), self)
-        save.activated.connect(self._parms.save)
+        widgets.shortcut("Ctrl+S", self, self._parms.save)
         self._refresh()
         if open_shot:
             self._shot_list.select(open_shot)
@@ -180,9 +163,7 @@ class RenderNetworkWindow(QtWidgets.QWidget):
     def _go(self, index: int) -> None:
         """Show the header's page `index`."""
         self._pages.setCurrentIndex(index)
-        page = self._nav.button(index)
-        if page is not None and not page.isChecked():
-            page.setChecked(True)
+        self._nav.button(index).setChecked(True)
 
     def _build_main(self) -> QtWidgets.QWidget:
         self._log = LogViewer()
@@ -192,11 +173,7 @@ class RenderNetworkWindow(QtWidgets.QWidget):
         self._status_pill = QtWidgets.QToolButton()
         self._status_pill.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self._status_pill.setCursor(QtCore.Qt.PointingHandCursor)
-        self._status_pill.setStyleSheet(
-            f"QToolButton {{ border: 1px solid {theme.BORDER_STRONG}; border-radius: 11px;"
-            f" padding: 2px 10px 2px 6px; background-color: {theme.RAISED}; }}"
-            f"QToolButton:hover {{ border-color: {theme.ACCENT_HOVER}; }}"
-        )
+        self._status_pill.setProperty("pill", True)
         self._status_pill.clicked.connect(self._status_menu)
         self._status_pill.hide()
         # Publish Lighting sits under the lighting layer it publishes.
@@ -269,11 +246,9 @@ class RenderNetworkWindow(QtWidgets.QWidget):
         shot = self._parms.shown
         if shot is None:
             return "Choose a shot first."
-        if self._admin:
-            pass
-        elif self._lit_shots is None:
+        if not self._admin and self._lit_shots is None:
             return "ShotGrid couldn't say which shots you light. Reopen the window."
-        elif shot not in self._lit_shots:
+        if not self._admin and shot not in (self._lit_shots or ()):
             return (
                 f"Only {shot}'s lighter can publish its lighting: ShotGrid assigns "
                 f"its {LIGHTING_STEP} task to someone else."
@@ -293,8 +268,6 @@ class RenderNetworkWindow(QtWidgets.QWidget):
     def _change_render_status(self, code: str, status: object) -> None:
         current = self._shot_list.render_status(code)
         if not isinstance(status, Status) or current is None:
-            return
-        if status.code == current.code:
             return
         if refusal := self._lighter_refusal(code, "change it"):
             tell(self, refusal, QtWidgets.QMessageBox.Information)
@@ -413,17 +386,18 @@ class RenderNetworkWindow(QtWidgets.QWidget):
                 return
             self._parms.stop()
         # Saving first finishes later, and closes the window then.
-        answered = {"now": True, "close": False}
+        asking, close_now = True, False
 
         def close() -> None:
-            if answered["now"]:
-                answered["close"] = True
+            nonlocal close_now
+            if asking:
+                close_now = True
             else:
                 self.close()
 
         self._parms.after_unsaved(close, lambda: None)
-        answered["now"] = False
-        if answered["close"]:
+        asking = False
+        if close_now:
             self._parms.stop()
             event.accept()
         else:

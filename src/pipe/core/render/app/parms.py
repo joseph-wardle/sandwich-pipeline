@@ -58,34 +58,6 @@ class ParmsTab(QtWidgets.QWidget):
     changed = QtCore.Signal()
     sent = QtCore.Signal()
 
-    header: QtWidgets.QWidget
-    busy_bar: QtWidgets.QWidget
-    _heading: QtWidgets.QLabel
-    _status_pill: QtWidgets.QWidget
-    _unsaved: widgets.Chip
-    _hip_icon: QtWidgets.QLabel
-    _hip: QtWidgets.QLabel
-    _notes: QtWidgets.QWidget
-    _notes_layout: QtWidgets.QVBoxLayout
-    _banners: list[widgets.Banner]
-    _busy_text: QtWidgets.QLabel
-    _scroll: QtWidgets.QScrollArea
-    _scene_graph: SceneGraphPanel
-    _departments: DepartmentPanel
-    _reload: QtWidgets.QPushButton
-    _save: QtWidgets.QPushButton
-    _send: QtWidgets.QPushButton
-    _log: LogViewer
-
-    _houdini: HoudiniSession | None
-    _form: ParmForm | None
-    _layers: list[Layer]
-    lighting_target: LightingTarget | None
-    working: bool
-    _dirty: bool
-    _form_states: dict[str, dict[str, Any]]
-    shown: str | None
-
     def __init__(
         self,
         log: LogViewer,
@@ -95,45 +67,16 @@ class ParmsTab(QtWidgets.QWidget):
         super().__init__()
         self._log = log
         self._status_pill = status_pill
-        self._banners = []
-        self._houdini, self._form, self.lighting_target = None, None, None
-        self._layers, self.working, self._dirty = [], False, False
-        self._form_states, self.shown = {}, None
-
-        self._heading = QtWidgets.QLabel()
-        self._heading.setStyleSheet("QLabel { font-size: 20pt; font-weight: 700; }")
-        self._unsaved = widgets.Chip("Unsaved changes", theme.WARNING)
-        self._unsaved.setToolTip("Save (Ctrl+S) or Send keeps them in the render hip")
-        self._unsaved.hide()
-        self._hip_icon = widgets.icon_label("file", theme.DIM_TEXT, 14)
-        self._hip = QtWidgets.QLabel()
-        self._hip.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        self._hip.setWordWrap(True)
-        self._hip.setStyleSheet(f"QLabel {{ color: {theme.DIM_TEXT}; }}")
-        self._notes = QtWidgets.QWidget()
-        self._notes_layout = QtWidgets.QVBoxLayout(self._notes)
-        self._notes_layout.setContentsMargins(_TITLE_INSET, 2, _TITLE_INSET, 2)
-        self._notes_layout.setSpacing(6)
-        # Off the window's edge, so the shot reads as a title over the panels.
-        title_row = QtWidgets.QHBoxLayout()
-        title_row.setContentsMargins(_TITLE_INSET, 10, _TITLE_INSET, 0)
-        title_row.setSpacing(12)
-        title_row.addWidget(self._heading)
-        title_row.addWidget(status_pill, 0, QtCore.Qt.AlignVCenter)
-        title_row.addWidget(self._unsaved, 0, QtCore.Qt.AlignVCenter)
-        title_row.addStretch(1)
-        hip_row = QtWidgets.QHBoxLayout()
-        hip_row.setContentsMargins(_TITLE_INSET, 0, _TITLE_INSET, 6)
-        hip_row.setSpacing(6)
-        hip_row.addWidget(self._hip_icon, 0, QtCore.Qt.AlignTop)
-        hip_row.addWidget(self._hip, 1)
-        self.header = QtWidgets.QWidget()
-        header_layout = QtWidgets.QVBoxLayout(self.header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(4)
-        header_layout.addLayout(title_row)
-        header_layout.addLayout(hip_row)
-        header_layout.addWidget(self._notes)
+        self._houdini: HoudiniSession | None = None
+        self._form: ParmForm | None = None
+        self._layers: list[Layer] = []
+        self._dirty = False
+        # Each shot's open folders and tabs, kept across reloads.
+        self._form_states: dict[str, dict[str, Any]] = {}
+        self.lighting_target: LightingTarget | None = None
+        self.working = False
+        self.shown: str | None = None
+        self.header = self._build_header()
 
         self._scroll = QtWidgets.QScrollArea()
         self._scroll.setObjectName(theme.PARMS)
@@ -189,6 +132,52 @@ class ParmsTab(QtWidgets.QWidget):
         layout.addWidget(parms_and_stage, 1)
         layout.addWidget(actions)
 
+        self.busy_bar = self._build_busy_bar()
+
+        self._show_empty()
+
+    def _build_header(self) -> QtWidgets.QWidget:
+        """The shot's name, its Render status and unsaved mark, its hip, and
+        Houdini's notes about it."""
+        self._banners: list[widgets.Banner] = []
+        self._heading = QtWidgets.QLabel()
+        self._heading.setStyleSheet("QLabel { font-size: 20pt; font-weight: 700; }")
+        self._unsaved = widgets.Chip("Unsaved changes", theme.WARNING)
+        self._unsaved.setToolTip("Save (Ctrl+S) or Send keeps them in the render hip")
+        self._unsaved.hide()
+        self._hip_icon = widgets.icon_label("file", theme.DIM_TEXT, 14)
+        self._hip = QtWidgets.QLabel()
+        self._hip.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self._hip.setWordWrap(True)
+        self._hip.setStyleSheet(f"QLabel {{ color: {theme.DIM_TEXT}; }}")
+        self._notes = QtWidgets.QWidget()
+        self._notes_layout = QtWidgets.QVBoxLayout(self._notes)
+        self._notes_layout.setContentsMargins(_TITLE_INSET, 2, _TITLE_INSET, 2)
+        self._notes_layout.setSpacing(6)
+        # Off the window's edge, so the shot reads as a title over the panels.
+        title_row = QtWidgets.QHBoxLayout()
+        title_row.setContentsMargins(_TITLE_INSET, 10, _TITLE_INSET, 0)
+        title_row.setSpacing(12)
+        title_row.addWidget(self._heading)
+        title_row.addWidget(self._status_pill, 0, QtCore.Qt.AlignVCenter)
+        title_row.addWidget(self._unsaved, 0, QtCore.Qt.AlignVCenter)
+        title_row.addStretch(1)
+        hip_row = QtWidgets.QHBoxLayout()
+        hip_row.setContentsMargins(_TITLE_INSET, 0, _TITLE_INSET, 6)
+        hip_row.setSpacing(6)
+        hip_row.addWidget(self._hip_icon, 0, QtCore.Qt.AlignTop)
+        hip_row.addWidget(self._hip, 1)
+        header = QtWidgets.QWidget()
+        header_layout = QtWidgets.QVBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(4)
+        header_layout.addLayout(title_row)
+        header_layout.addLayout(hip_row)
+        header_layout.addWidget(self._notes)
+        return header
+
+    def _build_busy_bar(self) -> QtWidgets.QWidget:
+        """What Houdini is doing, with a Cancel button."""
         self._busy_text = QtWidgets.QLabel()
         self._busy_text.setStyleSheet("QLabel { font-weight: 600; }")
         bar = QtWidgets.QProgressBar()
@@ -204,12 +193,11 @@ class ParmsTab(QtWidgets.QWidget):
         busy_layout.addWidget(bar)
         busy_layout.addWidget(self._busy_text, 1)
         busy_layout.addWidget(cancel)
-        self.busy_bar = QtWidgets.QWidget()
-        busy_row = QtWidgets.QHBoxLayout(self.busy_bar)
+        busy_bar = QtWidgets.QWidget()
+        busy_row = QtWidgets.QHBoxLayout(busy_bar)
         busy_row.setContentsMargins(8, 0, 8, 6)
         busy_row.addWidget(card)
-
-        self._show_empty()
+        return busy_bar
 
     def open(self, code: str) -> None:
         """Open `code`'s render hip in a new Houdini."""

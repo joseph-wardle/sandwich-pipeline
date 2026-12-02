@@ -24,9 +24,6 @@ from pipe.core.render.app.doctor import words
 _DATA_ROLE = QtCore.Qt.UserRole
 # Logs read in the last minute are shown again without asking Tractor.
 _CACHE_SECONDS = 60.0
-_TRY_SHADE = QtGui.QColor(theme.INFO_FILL)
-_ERROR_SHADE = QtGui.QColor(theme.DANGER_FILL)
-_ERROR_LINE = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
 # A failed try's key, such as "J18230/T71/C68.3": its job and task.
 _TRY_KEY = re.compile(r"^J(\d+)/T(\d+)/")
 # Characters a log's file name shouldn't hold.
@@ -168,29 +165,13 @@ class TriesPanel(QtWidgets.QSplitter):
 
     def _shade(self, start: int, end: int) -> None:
         """Shade the chosen try, and every error line of the log."""
-        selections = []
+        selections = widgets.error_shading(self._log)
         if start >= 0:
             cursor = QtGui.QTextCursor(self._log.document())
             cursor.setPosition(start)
             cursor.setPosition(end, QtGui.QTextCursor.KeepAnchor)
-            selections.append(_shading(cursor, _TRY_SHADE))
-        block = self._log.document().begin()
-        while block.isValid():
-            if _ERROR_LINE.search(block.text()):
-                selections.append(_shading(QtGui.QTextCursor(block), _ERROR_SHADE))
-            block = block.next()
+            selections.insert(0, widgets.shading(cursor, theme.INFO_FILL))
         self._log.setExtraSelections(selections)
-
-
-def _shading(
-    cursor: QtGui.QTextCursor, color: QtGui.QColor
-) -> QtWidgets.QTextEdit.ExtraSelection:
-    """`cursor`'s lines, shaded across the log's whole width."""
-    selection = QtWidgets.QTextEdit.ExtraSelection()
-    selection.format.setBackground(color)
-    selection.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
-    selection.cursor = cursor
-    return selection
 
 
 def _try_span(text: str, key: str) -> tuple[int, int]:

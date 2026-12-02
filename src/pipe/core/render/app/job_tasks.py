@@ -3,7 +3,6 @@ errored: the lower half of the Farm tab and of the Tractor Overview."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from Qt import QtCore, QtGui, QtWidgets
@@ -27,8 +26,6 @@ _STATUS_COLORS = {
     "Blocked": theme.DIM_TEXT,
     "Done": theme.DISABLED_TEXT,
 }
-_ODD_SIZE = (theme.WARNING, theme.WARNING_FILL)
-_LOG_ERROR = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
 
 
 class JobTasks(QtWidgets.QWidget):
@@ -45,23 +42,15 @@ class JobTasks(QtWidgets.QWidget):
     loaded = QtCore.Signal()
     activated = QtCore.Signal()
 
-    _tasks: QtWidgets.QTreeWidget
-    _log: QtWidgets.QPlainTextEdit
-    _errors_only: QtWidgets.QCheckBox
-    _retry_selected: QtWidgets.QPushButton
-    _retry_errors: QtWidgets.QPushButton
-    _bar: QtWidgets.QHBoxLayout
-    _job: Job | None
-    _task_list: list[Task]
-    # Each render layer's frame sizes.
-    _sizes: dict[str, list[FrameSize]]
-
     def __init__(
         self, login: TractorLogin, parent: QtWidgets.QWidget | None = None
     ) -> None:
         super().__init__(parent)
         self._login = login
-        self._job, self._task_list, self._sizes = None, [], {}
+        self._job: Job | None = None
+        self._task_list: list[Task] = []
+        # Each render layer's frame sizes.
+        self._sizes: dict[str, list[FrameSize]] = {}
 
         self._tasks = widgets.table(
             ["Task", "State", "Progress", "Size", "Blade", "Exit", "Time"]
@@ -162,11 +151,7 @@ class JobTasks(QtWidgets.QWidget):
         client = self._login.client(self, [job.owner], "Retrying")
         if client is None:
             return
-        what = (
-            f"{len(tids)} task{'s' if len(tids) != 1 else ''}"
-            if tids
-            else "every errored task"
-        )
+        what = widgets.count(len(tids), "task") if tids else "every errored task"
         self.message.emit(f"Retrying {what} of job {job.jid}…")
         background.run(
             lambda: client.retry(job.jid, tids),
@@ -183,8 +168,6 @@ class JobTasks(QtWidgets.QWidget):
             self.message.emit(f"Job {job.jid} has no errored tasks to retry.")
         else:
             self.retry(selected=False)
-
-    # ---- tasks ---------------------------------------------------------
 
     def _tasks_read(
         self,
@@ -263,31 +246,13 @@ class JobTasks(QtWidgets.QWidget):
     def _log_read(self, task: Task, text: str) -> None:
         if (current := self.current_task()) is None or current.tid != task.tid:
             return
-        tries = len(tractor.attempts(text))
-        header = (
-            f"{task.title}: {task.state}, {tries} attempt{'s' if tries != 1 else ''}"
-        )
+        tries = widgets.count(len(tractor.attempts(text)), "attempt")
+        header = f"{task.title}: {task.state}, {tries}"
         if task.exit_code not in (None, 0):
             header += f", last exit code {task.exit_code}"
         self._log.setPlainText(f"{header}\n\n{text}")
-        self._highlight_errors()
+        self._log.setExtraSelections(widgets.error_shading(self._log))
         self._log.moveCursor(QtGui.QTextCursor.End)
-
-    def _highlight_errors(self) -> None:
-        selections = []
-        document = self._log.document()
-        block = document.begin()
-        while block.isValid():
-            if _LOG_ERROR.search(block.text()):
-                selection = QtWidgets.QTextEdit.ExtraSelection()
-                selection.format.setBackground(QtGui.QColor(theme.DANGER_FILL))
-                selection.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
-                selection.cursor = QtGui.QTextCursor(block)
-                selections.append(selection)
-            block = block.next()
-        self._log.setExtraSelections(selections)
-
-    # ---- retrying ------------------------------------------------------
 
     def _retried(self, job: Job, what: str) -> None:
         self.message.emit(f"Tractor is running {what} of job {job.jid} again.")
@@ -298,8 +263,6 @@ class JobTasks(QtWidgets.QWidget):
             self._login.refused()
         self._failed(exc)
         self.changed.emit()
-
-    # ---- helpers -------------------------------------------------------
 
     def _selected_tasks(self) -> list[Task]:
         return [item.data(0, _DATA_ROLE) for item in self._tasks.selectedItems()]
@@ -330,10 +293,9 @@ def _show_size(item: QtWidgets.QTreeWidgetItem, size: FrameSize) -> None:
     item.setTextAlignment(_SIZE, int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter))
     tip = f"{size.path}\n{size.bytes:,} bytes"
     if size.anomaly:
-        text, fill = _ODD_SIZE
         item.setText(_SIZE, f"⚠ {sizes.human(size.bytes)}")
-        item.setForeground(_SIZE, QtGui.QBrush(QtGui.QColor(text)))
-        item.setBackground(_SIZE, QtGui.QBrush(QtGui.QColor(fill)))
+        item.setForeground(_SIZE, QtGui.QBrush(QtGui.QColor(theme.WARNING)))
+        item.setBackground(_SIZE, QtGui.QBrush(QtGui.QColor(theme.WARNING_FILL)))
         tip += f"\n{sizes.describe(size)}"
     item.setToolTip(_SIZE, tip)
 
