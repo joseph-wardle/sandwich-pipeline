@@ -1,0 +1,73 @@
+# Sourced by the ~/.bashrc that pipe.core.shell writes.
+
+case $- in *i*) ;; *) return ;; esac
+
+_sandwich_tools=/groups/sandwich/06_software/shell
+_sandwich_ble=$_sandwich_tools/ble.sh-0.4.0-nightly+1529427/ble.sh
+_sandwich_starship=$_sandwich_tools/starship-1.27.0/starship
+
+# ble.sh: source first, attach last.
+[ -r "$_sandwich_ble" ] && source "$_sandwich_ble" --noattach --rcfile /dev/null
+
+HISTSIZE=20000
+HISTFILESIZE=20000
+HISTCONTROL=ignoreboth:erasedups
+shopt -s histappend checkwinsize
+
+alias ll='ls -lah'
+
+if [ -x "$_sandwich_starship" ]; then
+  export STARSHIP_CONFIG=${BASH_SOURCE[0]%/*}/starship.toml
+  eval "$("$_sandwich_starship" init bash)"
+fi
+
+if [[ ${BLE_VERSION-} ]]; then
+  # Transient prompt.
+  [ -x "$_sandwich_starship" ] && bleopt prompt_ps1_final="\$('$_sandwich_starship' module character)"
+  bleopt prompt_rps1_transient=1
+  bleopt prompt_eol_mark=''
+  bleopt complete_menu_style=desc
+
+  # The defaults assume a light terminal.
+  ble-face -s auto_complete             fg=242
+  ble-face -s syntax_error              fg=red,underline
+  ble-face -s argument_error            fg=red,underline
+  ble-face -s syntax_quotation          fg=yellow
+  ble-face -s syntax_brace              fg=cyan
+  ble-face -s syntax_delimiter          none
+  ble-face -s syntax_glob               fg=magenta
+  ble-face -s syntax_tilde              fg=blue
+  ble-face -s syntax_function_name      fg=magenta
+  ble-face -s syntax_document_begin     fg=yellow
+  ble-face -s syntax_history_expansion  fg=magenta
+  # Red means an error.
+  ble-face -s command_builtin           fg=green
+  ble-face -s command_builtin_dot       fg=green
+  ble-face -s command_jobs              fg=green
+  ble-face -s command_alias             fg=green
+  ble-face -s command_function          fg=green
+  ble-face -s command_suffix            fg=green
+  ble-face -s command_suffix_new        fg=red
+  ble-face -s varname_array             fg=yellow
+  ble-face -s varname_export            fg=magenta
+  ble-face -s varname_expr              fg=magenta
+  ble-face -s varname_hash              fg=green
+  ble-face -s varname_transform         fg=cyan
+  ble-face -s filename_orphan           fg=red,underline
+  ble-face -s filename_directory_sticky fg=blue,underline
+  ble-face -s filename_setuid           fg=red,underline
+  ble-face -s filename_setgid           fg=yellow,underline
+  ble-face -s filename_character        fg=yellow,underline
+  ble-face -s filename_block            fg=yellow,underline
+  ble-face -s filename_pipe             fg=green,underline
+  ble-face -s filename_socket           fg=cyan,underline
+  ble-face -s cmdinfo_cd_cdpath         fg=blue,underline
+  ble-face -s menu_filter_input         fg=yellow
+  ble-face -s menu_filter_fixed         none
+  ble-face -s menu_complete_match       fg=blue
+  ble-face -s region_insert             fg=blue
+
+  ble-attach
+fi
+
+unset _sandwich_tools _sandwich_ble _sandwich_starship

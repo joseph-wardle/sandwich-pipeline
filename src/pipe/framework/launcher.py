@@ -7,6 +7,7 @@ import subprocess
 from typing import TYPE_CHECKING
 
 from pipe.core import telemetry
+from pipe.core.shell import ensure_shell_config
 from pipe.core.util.branding import ASCII_LOGO
 from pipe.core.util.paths import fix_launcher_metadata
 
@@ -139,6 +140,7 @@ class Launcher(DCCLauncher):
         ) as telemetry_event:
             try:
                 fix_launcher_metadata()
+                ensure_shell_config()
                 pre_launch_tasks()
                 venv = self._get_env_vars()
                 print(ASCII_LOGO)
