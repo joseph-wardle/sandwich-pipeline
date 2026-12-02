@@ -53,8 +53,11 @@ def launch_playblast(description: str = "") -> None:
 
     custom = dialog.selected_source_mode == "custom"
     camera_path = dialog.custom_camera_path if custom else None
+    # Editorial conforms shot playblasts with tails; a custom range has none.
     tails = (0, 0) if custom else (head_handle(shot.frame_range[0]), HANDLE_DURATION)
-    playblaster = HPlayblaster().configure(shot, tails=tails, camera_path=camera_path)
+    playblaster = HPlayblaster().configure(
+        shot, tails=tails, camera_path=camera_path, color_scheme=dialog.color_scheme
+    )
     try:
         clips = playblaster.playblast()
     except Exception as exc:
