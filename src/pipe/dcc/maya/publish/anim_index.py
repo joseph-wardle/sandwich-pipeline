@@ -103,14 +103,21 @@ def read_anim_index(current: Path) -> dict[str, PublishedAnim]:
     return entries
 
 
-def author_rig_entry(
-    root_layer: Sdf.Layer,
-    name: str,
-    anim_layer: Path,
-    rig: RigReference | None,
-) -> None:
+def write_index(root_layer: Sdf.Layer, entries: Iterable[PublishedAnim]) -> None:
+    """Replace the layer's prims with an index of these rigs, keeping its
+    stage metadata."""
+    edit = Sdf.BatchNamespaceEdit()
+    for spec in root_layer.rootPrims:
+        edit.Add(Sdf.NamespaceEdit.Remove(spec.path))
+    root_layer.Apply(edit)
+    for entry in entries:
+        _author_rig_entry(root_layer, entry)
+
+
+def _author_rig_entry(root_layer: Sdf.Layer, entry: PublishedAnim) -> None:
     """Index one rig: a class prim carrying its animation, and a def that
     references the rig and inherits that class."""
+    name, anim_layer, rig = entry.name, entry.anim_layer, entry.rig
     anim_path = ANIM_CLASS_PATH.AppendChild(name)
     if root_layer.GetPrimAtPath(anim_path):
         raise ValueError(

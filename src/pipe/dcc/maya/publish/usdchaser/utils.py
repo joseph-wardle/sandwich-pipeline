@@ -299,7 +299,7 @@ def split_by_namespace(
     stage: Usd.Stage, suffix: str, path_dag_map: Mapping[Sdf.Path, MDagPath]
 ) -> dict[str, tuple[str, Sdf.Layer]]:
     """One saved layer per rig, keyed by `index_key`. Leaves the root layer as
-    it is — see `clear_root_prims`."""
+    it is — see `write_index`."""
     root_layer = stage.GetRootLayer()
     root_layer_path = Path(root_layer.realPath)
     stage.SetEditTarget(root_layer)
@@ -342,14 +342,6 @@ def split_by_namespace(
         layers.update({namespace: (layer_name, layer)})
 
     return layers
-
-
-def clear_root_prims(root_layer: Sdf.Layer) -> None:
-    """Empty the layer of prims, keeping the stage metadata the export wrote."""
-    edit = Sdf.BatchNamespaceEdit()
-    for spec in root_layer.rootPrims:
-        edit.Add(Sdf.NamespaceEdit.Remove(spec.path))
-    root_layer.Apply(edit)
 
 
 def float_range_compare_factory(

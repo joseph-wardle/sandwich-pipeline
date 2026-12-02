@@ -15,13 +15,12 @@ from pipe.core.asset import paths_for_asset
 from ..anim_index import (
     PublishedAnim,
     RigReference,
-    author_rig_entry,
     entries_from_json,
     verify_keepable,
+    write_index,
 )
 from ..prim_paths import RIG_GEO_PATH, RIG_ROOT_PATH, SHOT_CAM_PATH
 from .utils import (
-    clear_root_prims,
     flatten_camera,
     make_topo_attrs_default,
     path_to_maya_dag_map,
@@ -130,18 +129,18 @@ class ExportChaser(mayaUsdLib.ExportChaser):
         # is still on disk. Stitching is the step that raises on a rig whose
         # geometry does not meet the convention, and a rig that has never
         # resolved to a ShotGrid asset is indexed unbound rather than refused.
-        published = {
-            namespace: (
-                layer_name,
-                Path(
+        published = [
+            PublishedAnim(
+                name=layer_name,
+                anim_layer=Path(
                     split_preroll(
                         layer, layer_name, RIG_ROOT_PATH, self._chaser_args.timeline
                     ).realPath
                 ),
-                _rig_reference(conn, namespace),
+                rig=_rig_reference(conn, namespace),
             )
             for namespace, (layer_name, layer) in layers.items()
-        }
+        ]
 
         for kept in self._chaser_args.keep:
             if kept.rig is None:
@@ -155,11 +154,7 @@ class ExportChaser(mayaUsdLib.ExportChaser):
         # Past this line the shot's index is gone until it is rewritten, so
         # nothing below may touch the scene, ShotGrid, or the filesystem.
         root_layer = self._stage.GetRootLayer()
-        clear_root_prims(root_layer)
-        for name, anim_layer, rig in published.values():
-            author_rig_entry(root_layer, name, anim_layer, rig)
-        for kept in self._chaser_args.keep:
-            author_rig_entry(root_layer, kept.name, kept.anim_layer, kept.rig)
+        write_index(root_layer, [*published, *self._chaser_args.keep])
         root_layer.Save()
 
     def _post_export_rig(self):
