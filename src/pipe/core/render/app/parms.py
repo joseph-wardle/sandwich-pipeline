@@ -24,6 +24,7 @@ from pipe.core.render.protocol import (
     SET_PARM,
     Layer,
     LightingTarget,
+    Note,
     Reply,
 )
 from pipe.core.ui.publish_dialog import PublishChoice
@@ -44,9 +45,6 @@ _FRAME_RANGES = {
     "off": "the hip's current frame only",
     "stage": "the frame range the stage says",
 }
-# Notes that start with these words say what the window did for the artist,
-# rather than warn them.
-_INFO_NOTES = ("Added ",)
 
 
 class ParmsTab(QtWidgets.QWidget):
@@ -460,6 +458,8 @@ class ParmsTab(QtWidgets.QWidget):
     def _opened(self, reply: Reply) -> None:
         self.lighting_target = reply.lighting_target
         self._mark_saved()
+        if any(note.changed for note in reply.notes or []):
+            self._edited()
         self.changed.emit()
 
     def _not_opened(self) -> None:
@@ -523,7 +523,7 @@ class ParmsTab(QtWidgets.QWidget):
         self._hip.setVisible(bool(text))
         self._hip_icon.setVisible(bool(text))
 
-    def _set_notes(self, notes: Sequence[str]) -> None:
+    def _set_notes(self, notes: Sequence[Note]) -> None:
         """Show each of Houdini's notes as its own banner."""
         for banner in self._banners:
             # Out of the layout now; deleted once the event loop is free.
@@ -531,8 +531,8 @@ class ParmsTab(QtWidgets.QWidget):
             banner.deleteLater()
         self._banners = []
         for note in notes:
-            kind = widgets.INFO if note.startswith(_INFO_NOTES) else widgets.WARNING
-            self._banners.append(widgets.Banner(note, kind))
+            kind = widgets.INFO if note.changed else widgets.WARNING
+            self._banners.append(widgets.Banner(note.text, kind))
             self._notes_layout.addWidget(self._banners[-1])
         self._notes.setVisible(bool(notes))
 

@@ -23,6 +23,7 @@ from pipe.core.render.protocol import (
     LIGHTING_HIP,
     DepartmentLayer,
     Layer,
+    Note,
     Prim,
     shot_folder,
 )
@@ -66,7 +67,7 @@ class RenderScene:
     # The lighting hip whose Render Network values a new one copied, else "".
     seeded_from: str = ""
     # What the artist should know, such as sets that were added.
-    notes: list[str] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
 
 def open_scene(shot: Shot, hip: Path) -> RenderScene:
@@ -76,8 +77,7 @@ def open_scene(shot: Shot, hip: Path) -> RenderScene:
     if existed:
         load(hip)
         if (network := _find_network()) is not None:
-            _place_between_nulls(network)
-            notes = _prepare(shot)
+            notes = _place_between_nulls(network) + _prepare(shot)
             return RenderScene(hip, network, existed, _modified(hip), notes=notes)
 
     # A new Render Network starts from the one the lighter set up, if any,
@@ -238,20 +238,24 @@ def load_layers_node() -> hou.Node | None:
     return found[0] if found else None
 
 
-def lighting_notes(shot: Shot) -> list[str]:
+def lighting_notes(shot: Shot) -> list[Note]:
     """Warn when the lighter saved after their last publish, which this hip can't see."""
     folder = shot_folder(shot.code or "")
     publish, hip = folder / LIGHTING_PUBLISH, folder / LIGHTING_HIP
     if not publish.exists():
         return [
-            "Lighting has never been published for this shot, so these renders "
-            "have none of the lighter's lights. Publish from the lighting hip first."
+            Note(
+                "Lighting has never been published for this shot, so these renders "
+                "have none of the lighter's lights. Publish from the lighting hip first."
+            )
         ]
     if hip.exists() and hip.stat().st_mtime > publish.stat().st_mtime:
         return [
-            "The lighting hip was saved after lighting was last published. These "
-            "renders read the publish, so any later lighting changes are missing. "
-            "Publish from the lighting hip if they should be in."
+            Note(
+                "The lighting hip was saved after lighting was last published. These "
+                "renders read the publish, so any later lighting changes are missing. "
+                "Publish from the lighting hip if they should be in."
+            )
         ]
     return []
 
@@ -273,7 +277,7 @@ def load(hip: Path) -> None:
         log.warning("Loading %s warned", hip, exc_info=True)
 
 
-def _prepare(shot: Shot) -> list[str]:
+def _prepare(shot: Shot) -> list[Note]:
     """Point the hip at `shot` as opening it from the shot menu would, and
     return what the artist should know about it."""
     hou.setContextOption("SHOT", shot.shot_path)
@@ -283,18 +287,24 @@ def _prepare(shot: Shot) -> list[str]:
         shot.substeps,  # ty: ignore[invalid-argument-type]
     )
     set_frame_range(shot)
-    notes = []
+    notes: list[Note] = []
     if (sets := hou.node(f"{STAGE}/{SETS_NODE_NAME}")) is not None:
         added = sync_sets(sets, shot.sets or [])
         if added:
             notes.append(
-                "Added the shot's sets: " + ", ".join(s.display_name for s in added)
+                Note(
+                    "Added the shot's sets: "
+                    + ", ".join(s.display_name for s in added),
+                    changed=True,
+                )
             )
         unpublished = [s for s in added if not current_layer_path(s.name).exists()]
         if unpublished:
             notes.append(
-                "Not published yet, so the render hip won't cook until they are: "
-                + ", ".join(s.display_name for s in unpublished)
+                Note(
+                    "Not published yet, so the render hip won't cook until they are: "
+                    + ", ".join(s.display_name for s in unpublished)
+                )
             )
     return notes + lighting_notes(shot)
 
@@ -333,26 +343,32 @@ def _create_network(anchor: hou.Node | None) -> hou.LopNode:
     return network
 
 
-def _place_between_nulls(network: hou.LopNode) -> None:
+def _place_between_nulls(network: hou.LopNode) -> list[Note]:
     """Move a Render Network that hangs below BEGIN_RENDER or END_RENDER to
     between them, as older render hips have it. Other wiring is the artist's."""
     begin, end = _null(BEGIN), _null(END)
     if begin is None or end is None or end.input(0) == network:
-        return
+        return []
     # hou hands out a new object per lookup, so nodes compare with ==.
     upstream = end.input(0)
     if network.input(0) == end:
         # BEGIN_RENDER → END_RENDER → render_network
         if network in end.outputs() and len(end.outputs()) > 1:
-            return
+            return []
         network.setInput(0, upstream)
     elif network.input(0) != upstream:
-        return
+        return []
     # BEGIN_RENDER → render_network → END_RENDER
     end.setInput(0, network)
     if network.isDisplayFlagSet():
         end.setDisplayFlag(True)
-    log.info("Moved %s between %s and %s", network.path(), BEGIN, END)
+    return [
+        Note(
+            f"Moved the Render Network between {BEGIN} and {END}, where Send "
+            "expects it.",
+            changed=True,
+        )
+    ]
 
 
 def _lighting_seed(shot: Shot) -> tuple[dict[str, Any] | None, str]:
