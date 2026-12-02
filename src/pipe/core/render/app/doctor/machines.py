@@ -7,6 +7,7 @@ from __future__ import annotations
 import getpass
 import html
 import time
+from collections import Counter
 from typing import Any
 
 from Qt import QtCore, QtGui, QtWidgets
@@ -26,10 +27,9 @@ from pipe.core.render.app.doctor import labs, words
 from pipe.core.render.app.doctor.lab_map import LabMapWindow
 from pipe.core.render.app.doctor.lost import LOST, LostReport, read_lost, why_lost
 from pipe.core.render.app.doctor.tries import (
-    ATTEMPT_KEY,
-    LogRequest,
     TriesPanel,
     download_logs,
+    log_request,
     machine_tries,
 )
 from pipe.core.render.app.login import shared_login
@@ -53,6 +53,8 @@ _SPANS = (
     ("Last month", 31 * 24 * 3600),
 )
 _DEFAULT_SPAN = 1
+# How far back failures count against a machine, in words.
+_WINDOW = f"{WINDOW_SECONDS // 3600} hours"
 
 
 class MachinesPane(QtWidgets.QWidget):
@@ -127,7 +129,7 @@ class MachinesPane(QtWidgets.QWidget):
         )
         self._download.setEnabled(False)
         hint = QtWidgets.QLabel(
-            "Failed counts tasks from the last 12 hours that failed because of the "
+            f"Failed counts tasks from the last {_WINDOW} that failed because of the "
             "machine itself, such as running out of memory or crashing. Machines in "
             "red failed tasks from several jobs, so retries avoid them. Double-click "
             "a machine to see where it is on its lab's map; right-click it for a "
@@ -253,7 +255,7 @@ class MachinesPane(QtWidgets.QWidget):
         lost = frozenset(f.key for f in health.failures if f.cause == LOST)
         cached = self._lost_reports.get(health.blade.name)
         report = cached[1] if cached and cached[0] == lost else None
-        self._describe(health, report)
+        self._show_detail(health, report)
         if lost and report is None:
             background.run(
                 lambda: read_lost(health),
@@ -267,9 +269,9 @@ class MachinesPane(QtWidgets.QWidget):
         self._lost_reports[health.blade.name] = (lost, report)
         current = self._current()
         if current is not None and current.blade.name == health.blade.name:
-            self._describe(health, report)
+            self._show_detail(health, report)
 
-    def _describe(self, health: BladeHealth, report: LostReport | None) -> None:
+    def _show_detail(self, health: BladeHealth, report: LostReport | None) -> None:
         name = health.blade.name
         self._detail.setHtml(
             _describe(
@@ -298,8 +300,8 @@ class MachinesPane(QtWidgets.QWidget):
         """What to know about the machine, its failures aside."""
         blade = health.blade
         notes = []
-        taken = self._nimbied.get(blade.name)
-        if taken and blade.nimby and not blade.nimby.startswith("/local/"):
+        if self._is_taken_off_here(health):
+            taken = self._nimbied[blade.name]
             notes.append(
                 f"Taken off the farm by {taken.get('by')} at "
                 f"{words.clock(float(taken.get('when', 0)))}"
@@ -316,6 +318,16 @@ class MachinesPane(QtWidgets.QWidget):
             when = time.strftime("%b %d %H:%M", time.localtime(health.cleared))
             notes.append(f"Fresh start {when}; only failures since count")
         return notes
+
+    def _is_taken_off_here(self, health: BladeHealth) -> bool:
+        """Whether the machine was taken off the farm from the Machines tab,
+        and isn't just in use."""
+        nimby = health.blade.nimby
+        return (
+            health.blade.name in self._nimbied
+            and bool(nimby)
+            and not nimby.startswith("/local/")
+        )
 
     def _focus_until(self, machine: str) -> float | None:
         """When `machine`'s hyperfocus ends, or None if it's not in one."""
@@ -346,9 +358,9 @@ class MachinesPane(QtWidgets.QWidget):
         if health is None:
             return
         wanted = [
-            LogRequest(failure.owner, int(match[1]), int(match[2]), failure.task)
+            request
             for failure in self._span_failures(health)
-            if (match := ATTEMPT_KEY.match(failure.key))
+            if (request := log_request(failure))
         ]
         name = health.blade.name
         download_logs(
@@ -397,7 +409,7 @@ class MachinesPane(QtWidgets.QWidget):
             focus.triggered.connect(lambda: self._set_focus(machine))
         menu.addSeparator()
         nimby = health.blade.nimby
-        if machine in self._nimbied and nimby and not nimby.startswith("/local/"):
+        if self._is_taken_off_here(health):
             back = menu.addAction("Put Back on the Farm")
             back.setToolTip("Un-nimby it, so Tractor sends it work again")
             back.triggered.connect(lambda: self._set_nimby(health, back_on=True))
@@ -565,31 +577,28 @@ def _describe(
         f"{flagged}<p>{specs}</p>" + (f"<ul>{listed}</ul>" if listed else "")
     )
     if not health.failures:
-        since = "since its fresh start" if _is_fresh(health) else "in the last 12 hours"
+        since = (
+            "since its fresh start" if _is_fresh(health) else f"in the last {_WINDOW}"
+        )
         return head + (
             f"<p>Nothing has failed here because of the machine {since}. Earlier "
             "failed tries are listed below, by the time chosen above.</p>"
         )
-    tally: dict[str, int] = {}
-    lines: dict[str, int] = {}
-    jobs: dict[int, list[Failure]] = {}
-    for failure in health.failures:
-        label = words.failure_label(failure)
-        tally[label] = tally.get(label, 0) + 1
-        line = words.machine_evidence(failure)
-        lines[line] = lines.get(line, 0) + 1
-        jobs.setdefault(failure.jid, []).append(failure)
-    tallied = " · ".join(f"{html.escape(k)} ×{n}" for k, n in tally.items())
-    hit = "".join(
-        f"<li>Job {jid} ({html.escape(found[0].owner)}): {widgets.count(len(found), 'task')}</li>"
-        for jid, found in sorted(jobs.items(), key=lambda j: -len(j[1]))
+    tallied = " · ".join(
+        f"{html.escape(label)} ×{n}" for label, n in _by_label(health).items()
     )
+    owners = {f.jid: f.owner for f in reversed(health.failures)}
+    hit = "".join(
+        f"<li>Job {jid} ({html.escape(owners[jid])}): {widgets.count(n, 'task')}</li>"
+        for jid, n in Counter(f.jid for f in health.failures).most_common()
+    )
+    lines = Counter(words.machine_evidence(f) for f in health.failures)
     logged = "".join(
         f"<li><code>{html.escape(line)}</code>" + (f" ×{n}" if n > 1 else "") + "</li>"
-        for line, n in sorted(lines.items(), key=lambda kv: -kv[1])[:6]
+        for line, n in lines.most_common(6)
     )
     return head + (
-        f"<p><b>Failed here in the last 12 hours</b> "
+        f"<p><b>Failed here in the last {_WINDOW}</b> "
         f"({widgets.count(len(health.failures), 'task')}): {tallied}</p>"
         f"<p><b>Jobs hit:</b></p><ul>{hit}</ul>"
         f"{why_lost(health, report)}"
@@ -603,20 +612,23 @@ def _failed_note(health: BladeHealth) -> str:
     """What failed on the machine, counted by kind, for the Notes column."""
     if not health.failures:
         return ""
-    counts: dict[str, int] = {}
-    for failure in health.failures:
-        label = words.failure_label(failure).lower()
-        counts[label] = counts.get(label, 0) + 1
-    listed = ", ".join(f"{label} ×{n}" for label, n in counts.items())
+    listed = ", ".join(
+        f"{label.lower()} ×{n}" for label, n in _by_label(health).items()
+    )
     return (
         f"Failed {widgets.count(len(health.failures), 'task')} from "
         f"{widgets.count(health.jobs, 'job')}: {listed}"
     )
 
 
+def _by_label(health: BladeHealth) -> Counter[str]:
+    """How many of the machine's failures there were of each kind."""
+    return Counter(words.cause_label(f.cause) for f in health.failures)
+
+
 def _failure_list(health: BladeHealth) -> str:
     return "\n".join(
-        f"{words.clock(f.when)}  J{f.jid} {f.task}: {words.failure_label(f)}"
+        f"{words.clock(f.when)}  J{f.jid} {f.task}: {words.cause_label(f.cause)}"
         for f in reversed(health.failures[-15:])
     )
 

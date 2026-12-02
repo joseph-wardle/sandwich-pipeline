@@ -85,7 +85,6 @@ _CAUSE_WORDS = {
     ),
 }
 
-
 # The doctor's journal keeps a cause's label, not its key.
 KEY_OF_LABEL = {
     cause.label: cause.key
@@ -93,21 +92,16 @@ KEY_OF_LABEL = {
     if isinstance(cause, Cause)
 } | {"Its blade stopped reporting": "lost"}
 
-
 ACTION_WORDS = {
     Action.RETRY: "Retry now",
     Action.WAIT: "Retry",
     Action.HOLD: "Needs a fix",
 }
 
-
+# What a retry's service keys ask: machines kept off, one it was sent to alone
+# ('yoshi', not after a "!"), and free memory.
 _AVOIDED = re.compile(r"!'([^']+)'")
-
-
-# A blade a task was sent to alone: 'yoshi', not after a "!".
 _PINNED = re.compile(r"(?:^|&& |\s)'([^']+)'")
-
-
 _MEMORY = re.compile(r"@\.mem > (\d+)")
 
 
@@ -177,10 +171,6 @@ def machine_evidence(failure: Failure) -> str:
     ):
         return "The machine restarted, and Tractor lost track of the task."
     return failure.evidence
-
-
-def failure_label(failure: Failure) -> str:
-    return cause_label(failure.cause)
 
 
 def who(by: str) -> str:

@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from pipe.core import tractor
 from pipe.core.farm_doctor.blades import BladeHealth
 from pipe.core.render.app import widgets
 from pipe.core.render.app.doctor import words
-from pipe.core.render.app.doctor.tries import ATTEMPT_KEY
+from pipe.core.render.app.doctor.tries import log_request
 
 # The cause the doctor gives a task its machine lost (exit code 223).
 LOST = "lost"
-
-
 # husk's progress stamp, "[16:02:43/0:00]": the time, then how long it has rendered.
 _HUSK_TIMER = re.compile(r"\[\d\d:\d\d:\d\d/(\d+):(\d\d)\]")
 
@@ -38,18 +37,15 @@ class LostReport:
 
 def read_lost(health: BladeHealth) -> LostReport:
     """On a pool thread: what the logs of the machine's lost tasks show."""
-    wanted = {f.key for f in health.failures if f.cause == LOST}
-    tasks = {
-        (f.owner, int(m[1]), int(m[2]))
-        for f in health.failures
-        if f.key in wanted and (m := ATTEMPT_KEY.match(f.key))
-    }
+    failures = [f for f in health.failures if f.cause == LOST]
+    wanted = {f.key for f in failures}
     lost = []
-    for owner, jid, tid in tasks:
+    for request in {r for f in failures if (r := log_request(f))}:
         try:
-            found = tractor.attempts(tractor.task_log(owner, jid, tid))
+            log = tractor.task_log(request.owner, request.jid, request.tid)
         except tractor.FarmError:
             continue
+        found = tractor.attempts(log)
         lost += [_Lost(a.started, _doing(a.text)) for a in found if a.key in wanted]
     try:
         booted = tractor.blade_booted(health.blade.name)
@@ -79,11 +75,11 @@ def _doing(text: str) -> str:
 
 def why_lost(health: BladeHealth, report: LostReport | None) -> str:
     """Why the machine lost its tasks, as far as their logs and Tractor show."""
-    count = sum(1 for f in health.failures if f.cause == LOST)
-    if not count:
+    failures = [f for f in health.failures if f.cause == LOST]
+    if not failures:
         return ""
     heading = (
-        f"<p><b>Why it lost {widgets.count(count, 'task')}:</b> exit code 223 means "
+        f"<p><b>Why it lost {widgets.count(len(failures), 'task')}:</b> exit code 223 means "
         "Tractor's service on the machine stopped while a task was running. When the "
         "service came back, it couldn't tell whether the task had finished, so it "
         "marked it failed.</p>"
@@ -100,23 +96,21 @@ def why_lost(health: BladeHealth, report: LostReport | None) -> str:
             f"{max(gaps[len(gaps) // 2] / 60, 1):.0f} min. So the service kept "
             "restarting, rather than crashing once."
         )
-    doing: dict[str, int] = {}
-    for x in report.lost:
-        kind = "rendering" if x.doing.startswith("rendering,") else x.doing
-        doing[kind] = doing.get(kind, 0) + 1
+    doing = Counter(
+        "rendering" if x.doing.startswith("rendering,") else x.doing
+        for x in report.lost
+    )
     if doing:
-        listed = ", ".join(
-            f"{n} {kind}" for kind, n in sorted(doing.items(), key=lambda kv: -kv[1])
-        )
+        listed = ", ".join(f"{n} {kind}" for kind, n in doing.most_common())
         points.append(f"When they were lost: {listed}.")
-    jobs = {f.jid for f in health.failures if f.cause == LOST}
-    kinds = {f.task.split(" ")[0] for f in health.failures if f.cause == LOST}
+    jobs = {f.jid for f in failures}
+    kinds = {f.task.split(" ")[0] for f in failures}
     if len(jobs) > 1 or len(kinds) > 1:
         points.append(
             f"They were {' and '.join(sorted(k.lower() for k in kinds))} tasks from "
             f"{widgets.count(len(jobs), 'job')}, so the cause is the machine, not a scene."
         )
-    last = max(f.when for f in health.failures if f.cause == LOST)
+    last = max(f.when for f in failures)
     started = health.blade.service_started
     if report.booted and report.booted > last:
         points.append(
@@ -131,8 +125,7 @@ def why_lost(health: BladeHealth, report: LostReport | None) -> str:
         points.append(
             f"It hasn't rebooted since then (last booted {words.clock(report.booted)})."
         )
-    top = max(doing, key=lambda k: doing[k]) if doing else ""
-    if top == "denoising":
+    if doing and doing.most_common(1)[0][0] == "denoising":
         likely = (
             "Most likely, denoising ran the machine out of memory, and the system "
             "stopped Tractor's service along with it."

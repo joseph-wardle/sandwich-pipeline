@@ -27,6 +27,8 @@ _CACHE_SECONDS = 60.0
 _TRY_SHADE = QtGui.QColor(theme.INFO_FILL)
 _ERROR_SHADE = QtGui.QColor(theme.DANGER_FILL)
 _ERROR_LINE = re.compile(r"error|fatal|segmentation|killed|traceback", re.IGNORECASE)
+# A failed try's key, such as "J18230/T71/C68.3": its job and task.
+_TRY_KEY = re.compile(r"^J(\d+)/T(\d+)/")
 # Characters a log's file name shouldn't hold.
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 # The setting for the folder logs were last saved to.
@@ -50,20 +52,33 @@ class TryRow:
     color: str | None = None
 
 
+@dataclass(frozen=True)
+class LogRequest:
+    """A task whose Tractor log to download."""
+
+    owner: str
+    jid: int
+    tid: int
+    title: str
+
+
+def log_request(failure: Failure) -> LogRequest | None:
+    """The failed try's task, or None if its key doesn't name one."""
+    match = _TRY_KEY.match(failure.key)
+    if match is None:
+        return None
+    return LogRequest(failure.owner, int(match[1]), int(match[2]), failure.task)
+
+
 class TriesPanel(QtWidgets.QSplitter):
     """Rows of failed tries over the log of the one chosen."""
-
-    _rows: QtWidgets.QTreeWidget
-    _heading: QtWidgets.QLabel
-    _log: QtWidgets.QPlainTextEdit
-    # Each task's log and when it was read, by (job, task).
-    _logs: dict[tuple[int, int], tuple[float, str]]
 
     def __init__(
         self, headers: list[str], parent: QtWidgets.QWidget | None = None
     ) -> None:
         super().__init__(QtCore.Qt.Vertical, parent)
-        self._logs = {}
+        # Each task's log and when it was read, by (job, task).
+        self._logs: dict[tuple[int, int], tuple[float, str]] = {}
         self._rows = widgets.table(headers)
         self._rows.setToolTip("Click a try to read its log below")
         self._rows.currentItemChanged.connect(lambda *_: self._chosen())
@@ -155,23 +170,27 @@ class TriesPanel(QtWidgets.QSplitter):
         """Shade the chosen try, and every error line of the log."""
         selections = []
         if start >= 0:
-            span = QtWidgets.QTextEdit.ExtraSelection()
-            span.format.setBackground(_TRY_SHADE)
-            span.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
-            span.cursor = QtGui.QTextCursor(self._log.document())
-            span.cursor.setPosition(start)
-            span.cursor.setPosition(end, QtGui.QTextCursor.KeepAnchor)
-            selections.append(span)
+            cursor = QtGui.QTextCursor(self._log.document())
+            cursor.setPosition(start)
+            cursor.setPosition(end, QtGui.QTextCursor.KeepAnchor)
+            selections.append(_shading(cursor, _TRY_SHADE))
         block = self._log.document().begin()
         while block.isValid():
             if _ERROR_LINE.search(block.text()):
-                line = QtWidgets.QTextEdit.ExtraSelection()
-                line.format.setBackground(_ERROR_SHADE)
-                line.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
-                line.cursor = QtGui.QTextCursor(block)
-                selections.append(line)
+                selections.append(_shading(QtGui.QTextCursor(block), _ERROR_SHADE))
             block = block.next()
         self._log.setExtraSelections(selections)
+
+
+def _shading(
+    cursor: QtGui.QTextCursor, color: QtGui.QColor
+) -> QtWidgets.QTextEdit.ExtraSelection:
+    """`cursor`'s lines, shaded across the log's whole width."""
+    selection = QtWidgets.QTextEdit.ExtraSelection()
+    selection.format.setBackground(color)
+    selection.format.setProperty(QtGui.QTextFormat.FullWidthSelection, True)
+    selection.cursor = cursor
+    return selection
 
 
 def _try_span(text: str, key: str) -> tuple[int, int]:
@@ -188,20 +207,6 @@ def _try_span(text: str, key: str) -> tuple[int, int]:
 
 def _same(a: TryRow, b: TryRow) -> bool:
     return (a.jid, a.tid, a.key) == (b.jid, b.tid, b.key)
-
-
-# A failed attempt's key, such as "J18230/T71/C68.3": its job and task.
-ATTEMPT_KEY = re.compile(r"^J(\d+)/T(\d+)/")
-
-
-@dataclass(frozen=True)
-class LogRequest:
-    """A task whose Tractor log to download."""
-
-    owner: str
-    jid: int
-    tid: int
-    title: str
 
 
 def save_logs(
@@ -278,32 +283,30 @@ def download_logs(
 
 def problem_tries(problem: Problem) -> list[TryRow]:
     """Every failed try of the problem's tasks, latest first."""
-    rows: list[tuple[float, TryRow]] = []
+    rows = []
     for plan in problem.plans:
         d = plan.diagnosis
         for f in d.findings:
+            ended = f.attempt.ended or f.attempt.started
             rows.append(
-                (
-                    f.attempt.ended or f.attempt.started,
-                    TryRow(
-                        cells=(
-                            words.clock(f.attempt.ended or f.attempt.started),
-                            d.task.title,
-                            str(f.attempt.number or ""),
-                            f.attempt.blade,
-                            words.cause_label(f.cause.key),
-                        ),
-                        owner=d.job.owner,
-                        jid=d.job.jid,
-                        tid=d.task.tid,
-                        title=d.task.title,
-                        key=f.attempt.key if f.attempt.number else "",
-                        machine=f.attempt.blade,
-                        when=f.attempt.ended or f.attempt.started,
+                TryRow(
+                    cells=(
+                        words.clock(ended),
+                        d.task.title,
+                        str(f.attempt.number or ""),
+                        f.attempt.blade,
+                        words.cause_label(f.cause.key),
                     ),
+                    owner=d.job.owner,
+                    jid=d.job.jid,
+                    tid=d.task.tid,
+                    title=d.task.title,
+                    key=f.attempt.key if f.attempt.number else "",
+                    machine=f.attempt.blade,
+                    when=ended,
                 )
             )
-    return [row for _, row in sorted(rows, key=lambda r: r[0], reverse=True)]
+    return sorted(rows, key=lambda row: row.when, reverse=True)
 
 
 def machine_tries(health: BladeHealth, failures: list[Failure]) -> list[TryRow]:
@@ -311,17 +314,19 @@ def machine_tries(health: BladeHealth, failures: list[Failure]) -> list[TryRow]:
     fresh start in grey."""
     rows = []
     for f in reversed(failures):
-        match = ATTEMPT_KEY.match(f.key)
-        if match is None:
+        request = log_request(f)
+        if request is None:
             continue
         before = health.cleared is not None and f.when < health.cleared
-        problem = words.failure_label(f) + (" (before fresh start)" if before else "")
+        problem = words.cause_label(f.cause) + (
+            " (before fresh start)" if before else ""
+        )
         rows.append(
             TryRow(
                 cells=(words.when(f.when), str(f.jid), f.task, problem),
                 owner=f.owner,
-                jid=int(match[1]),
-                tid=int(match[2]),
+                jid=request.jid,
+                tid=request.tid,
                 title=f.task,
                 key=f.key,
                 machine=health.blade.name,
