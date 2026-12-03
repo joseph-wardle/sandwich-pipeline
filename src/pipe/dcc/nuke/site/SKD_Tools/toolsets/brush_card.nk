@@ -8,7 +8,6 @@ Group {
  tile_color 0x6b4f8fff
  selected true
  addUserKnob {20 brush_card l BrushCard}
- addUserKnob {4 stroke t "Stroke image from the library (\$BRUSH_CARD_LIB)." M {god_rays_uv1 god_rays_uv2 god_rays_uv3}}
  addUserKnob {22 refresh l Refresh t "Rescan the stroke library for new or removed files." -STARTLINE T "import brush_card\nbrush_card.refresh()"}
  addUserKnob {6 premult l "premultiply stroke" t "Premultiply the stroke before texturing. Leave on for straight-alpha images (e.g. PNG); turn off if the library files are premultiplied." +STARTLINE}
  premult true
@@ -17,6 +16,25 @@ Group {
  addUserKnob {41 rotate T Card.rotate}
  addUserKnob {41 scaling l scale T Card.scaling}
  addUserKnob {41 uniform_scale l "uniform scale" T Card.uniform_scale}
+ addUserKnob {26 textures_divider l textures}
+ addUserKnob {4 mode t "frame ranges: each texture shows over its own frames; the first listed wins where ranges overlap.\ncycle: step through the textures in order, one every 'increment' frames from 'start frame'." M {"frame ranges" cycle}}
+ addUserKnob {22 add_texture l "Add Texture" t "Add another texture slot." -STARTLINE T "import brush_card\nbrush_card.add_texture()"}
+ addUserKnob {3 start_frame l "start frame" +HIDDEN}
+ start_frame 1001
+ addUserKnob {3 increment t "Frames each texture holds before the next." -STARTLINE +HIDDEN}
+ increment 1
+ addUserKnob {3 texture_count l "texture count" +INVISIBLE}
+ texture_count 1
+ addUserKnob {7 texture_index l "texture index" +INVISIBLE}
+ texture_index {{"frame >= first1 && frame <= last1 ? 0 : (-1)"}}
+ addUserKnob {7 cycle_pos l "cycle position" +INVISIBLE}
+ addUserKnob {4 stroke1 l "texture 1" M {A_040_001 A_040_002 A_040_003 A_040_004 A_040_01 A_040_02 A_040_03 god_rays_uv1 god_rays_uv2 god_rays_uv3 god_rays_uv4 god_rays_uv5 picture_frame_reflections picture_frame_reflections2 picture_frame_reflections3 picture_frame_reflections4 picture_frame_reflections5}}
+ stroke1 god_rays_uv1
+ addUserKnob {22 remove1 l Remove -STARTLINE +HIDDEN T "import brush_card\nbrush_card.remove_texture_later(1)"}
+ addUserKnob {3 first1 l frames}
+ first1 1001
+ addUserKnob {3 last1 l to -STARTLINE}
+ last1 1100
 }
  Read {
   inputs 0
@@ -24,8 +42,21 @@ Group {
   file /job/sandwich/05_production/lighting/crepuscular_cards/god_rays_uv1.png
   format "2048 2048 0 0 2048 2048 1 square_2K"
   origset true
-  name BrushCard1_Read
+  name BrushCard1_Read1
   xpos 0
+ }
+ Switch {
+  which {{"max(parent.texture_index, 0)"}}
+  name BrushCard1_Switch
+  xpos 0
+  ypos 60
+ }
+ Multiply {
+  channels rgba
+  value {{"parent.texture_index < 0 ? 0 : 1"}}
+  name Hide
+  xpos 0
+  ypos 90
  }
  Premult {
   name BrushCard1_Premult
