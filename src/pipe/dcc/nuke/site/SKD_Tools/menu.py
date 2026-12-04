@@ -139,6 +139,7 @@ m.addCommand("luma Distort", "nuke.createNode('lumaDistort')", icon="MicrowaveIc
 # m.addCommand("Roughen Edges", "nuke.createNode('roughenEdges')", icon="MicrowaveIcon.png") #broken but worked on previous films
 # lens node
 m.addCommand("Lens", "nuke.createNode('Lens')", icon="MicrowaveIcon.png")
+m.addCommand("CRT Filter", "nuke.createNode('CRT_Filter')", icon="MicrowaveIcon.png")
 print(f"nuke.nodePaste({_TOOLSETS / 'shotTemplate.nk'})")
 m.addCommand("SKD Write Node", "make_skd_write_node()", icon="MicrowaveIcon.png")
 m.addCommand("SKD Open Shot", "choose_shot()", "ctrl+shift+o", icon="MicrowaveIcon.png")
