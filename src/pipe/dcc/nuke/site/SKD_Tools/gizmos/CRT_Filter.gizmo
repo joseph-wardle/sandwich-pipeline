@@ -1,0 +1,69 @@
+# CRT Filter for Nuke 17
+# Copy this file into a folder on Nuke's plug-in path, then restart Nuke.
+version 17.0 v1
+Gizmo {
+ inputs 1
+ name CRT_Filter
+ tile_color 0x2f6d8cff
+ addUserKnob {20 User l "CRT Look"}
+ addUserKnob {7 scanline_amount l "Scanline Strength" R 0 1}
+ scanline_amount 0.16
+ addUserKnob {7 scanline_period l "Scanline Period (px)" R 1 64}
+ scanline_period 3
+ addUserKnob {7 phosphor_amount l "RGB Phosphor Strength" R 0 1}
+ phosphor_amount 0.12
+ addUserKnob {7 phosphor_pitch l "Phosphor Subpixel Width (px)" R 1 32}
+ phosphor_pitch 2
+ addUserKnob {7 vignette_amount l "Edge Darkening" R 0 1}
+ vignette_amount 0.22
+ addUserKnob {7 glow_amount l "Glow Strength" R 0 2}
+ glow_amount 0.12
+ addUserKnob {7 glow_size l "Glow Size (px)" R 0.1 200}
+ glow_size 18
+ addUserKnob {7 scanline_drift l "Scanline Drift (px/frame)" R -0.25 0.25}
+ scanline_drift 0
+ addUserKnob {7 scanline_bow l "Scanline Bow (pattern only)" R 0 1}
+ scanline_bow 0
+ addUserKnob {7 band_amount l "Rolling Bright Band" R 0 1}
+ band_amount 0
+ addUserKnob {7 band_speed l "Bright Band Speed" R 0.001 0.1}
+ band_speed 0.01
+ addUserKnob {7 band_width l "Bright Band Width" R 0.001 0.1}
+ band_width 0.012
+}
+Input {
+ inputs 0
+ name Input1
+ xpos 100
+ ypos 0
+}
+Glow {
+ size {{parent.glow_size}}
+ brightness {{parent.glow_amount}}
+ name CRT_Glow
+ xpos 100
+ ypos 80
+}
+Expression {
+ temp_name0 scanY
+ temp_expr0 "y-frame*parent.scanline_drift+parent.scanline_bow*cx*cx*parent.scanline_period*2"
+ temp_name1 scan
+ temp_expr1 "1-parent.scanline_amount*(0.5-0.5*cos(6.28318530718*scanY/parent.scanline_period))"
+ temp_name2 edge
+ temp_expr2 "1-parent.vignette_amount*max(0,((max(abs(cx),abs(cy))-0.55)/0.45))"
+ temp_name3 band
+ temp_expr3 "parent.band_amount*max(0,1-abs(cy-(fmod(frame*parent.band_speed,2)-1))/parent.band_width)"
+ expr0 "r*scan*(1-parent.phosphor_amount*(1-(fmod(floor(x/parent.phosphor_pitch),3)<1)))*edge+band"
+ expr1 "g*scan*(1-parent.phosphor_amount*(1-(fmod(floor(x/parent.phosphor_pitch),3)>=1 && fmod(floor(x/parent.phosphor_pitch),3)<2)))*edge+band"
+ expr2 "b*scan*(1-parent.phosphor_amount*(1-(fmod(floor(x/parent.phosphor_pitch),3)>=2)))*edge+band"
+ expr3 a
+ name CRT_Scanlines_Phosphor_Vignette
+ xpos 100
+ ypos 160
+}
+Output {
+ name Output1
+ xpos 100
+ ypos 240
+}
+end_group
