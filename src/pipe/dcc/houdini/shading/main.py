@@ -644,7 +644,11 @@ class MatlibManager:
 
     def mat_variants(self) -> list[str]:
         asset = self._asset()
-        return _variant_names(asset.material_variants if asset else None, _NO_TEXTURES)
+        geo_variant, _ = self.variants()
+        hip_root = Path(hou.hscriptStringExpression("$HIP"))
+        published = variants.published_material_variants(hip_root, geo_variant)
+        declared = (asset.material_variants or set()) if asset else set()
+        return _variant_names({*declared, *published}, _NO_TEXTURES)
 
     def initialize_defaults(self) -> None:
         _set_string_parm(self._node, "geo_var", self.geo_variants()[0])
