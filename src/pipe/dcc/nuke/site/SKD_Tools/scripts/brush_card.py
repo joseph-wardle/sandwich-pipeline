@@ -1,10 +1,4 @@
-"""Callbacks of the BrushCard group, which `build_brush_card.build()` creates.
-
-Every card ends up in one USD stage, so each needs a prim path of its own. Nuke
-also names a card's material prim after the node feeding the GeoCard's material
-input, so cards whose texture nodes share a name all render the same stroke.
-`sync_names()` derives both from the group's name.
-"""
+"""Callbacks of the BrushCard group that `build_brush_card` makes."""
 
 from __future__ import annotations
 
@@ -96,8 +90,7 @@ def _reads(group: nuke.Group) -> list[nuke.Node | None]:
 
 def _menu_names(found: list[str], current: str) -> list[str]:
     names = found or [PLACEHOLDER]
-    # A stroke removed from teh library stays selected, so a saved comp
-    # doesn't change.
+    # Keep a stroke deleted from the library, so saved comps don't change.
     if current and current != PLACEHOLDER and current not in names:
         names = names + [current]
     return names
@@ -124,11 +117,7 @@ def set_stroke(group: nuke.Group, i: int) -> None:
 
 
 def update_expressions(group: nuke.Group) -> None:
-    """Write the texture_index expression. Slots with no file count as hidden (-1).
-
-    The expressions live on the group's own knobs, so bare knob names like
-    `first1` refer to the group. `parent.` would point at the root.
-    """
+    """Write the texture_index expression; empty slots are hidden (-1)."""
     n = _count(group)
     filled = [bool(r is not None and r["file"].value()) for r in _reads(group)]
     expr = "-1"
@@ -140,7 +129,7 @@ def update_expressions(group: nuke.Group) -> None:
         for j in reversed(range(n)):
             expr = f"{CYCLE_POS_KNOB} == {j} ? {j if filled[j] else -1} : ({expr})"
     else:
-        # Built back to front, so the first listed slot wins on overlaps.
+        # Built backwards, so the first slot wins overlaps.
         for j in reversed(range(n)):
             if filled[j]:
                 expr = f"frame >= first{j + 1} && frame <= last{j + 1} ? {j} : ({expr})"
@@ -262,6 +251,7 @@ def refresh(group: nuke.Group | None = None) -> None:
 
 
 def sync_names(group: nuke.Group) -> None:
+    """Name the prim and inner nodes after the group, so cards don't collide."""
     card = group.node(CARD_NODE)
     path = f"{PRIM_ROOT}/{group.name()}"
     if card is not None and card["prim_path"].value() != path:

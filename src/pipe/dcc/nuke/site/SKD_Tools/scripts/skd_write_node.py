@@ -18,10 +18,9 @@ from pipe.core.playblast.review import (
 from pipe.core.shotgrid import Playlist, ShotGrid, ShotGridError, Task, User
 from pipe.core.util.users import current_shotgrid_id, resolve_artist_display_name
 
-# Tail frames on each side of the cut, always included in the default range.
+# Extra frames on each side of the cut.
 TAILS = 5
-# The movie frame is always 16:9; other aspect ratios are letterboxed or
-# pillarboxed inside it with black bars.
+# The movie is always 16:9; other ratios get black bars.
 FRAME_ASPECT = "16/9"
 ASPECT_RATIOS: dict[str, str] = {
     "16:9": "16/9",
@@ -36,10 +35,9 @@ LATEST_KNOB = "mov_export_path"
 NO_EXPORT = "No export yet"
 # Knobs of older nodes that this version no longer uses.
 LEGACY_KNOBS = ("add_shot_handles",)
-# Movies exported in this Nuke session. The module stays loaded until Nuke
-# quits, so Send only asks about a movie the artist didn't just export.
+# Movies exported in this Nuke session.
 _exported_this_session: set[Path] = set()
-# Dailies and edit movies are UHD 4K (3840x2160) whatever the comp's format.
+# Movies are always UHD, whatever the comp's format.
 REVIEW_HEIGHT = 2160
 # The HUD was laid out on a 1080 frame; other formats scale it.
 HUD_LAYOUT_HEIGHT = 1080
@@ -50,7 +48,7 @@ DEPARTMENTS: dict[str, str] = {
     "Compositing": "comp",
     "FX": "fx",
     "CFX": "cfx",
-    # The suffix matches the department's folder, as in `<shot>/fx2d/`.
+    # Matches the department's folder name.
     "2DFX": "fx2d",
 }
 
@@ -65,9 +63,9 @@ def _make_hud_text(
     text = nuke.createNode("Text2")
     _set_knob_value(text, "font_size", font_size)
     height = nuke.root().format().height()
-    pad = font_size  # The padding has always matched the font size.
+    pad = font_size
     _set_knob_value(text, "box", [pad, bottom, 0, height - top_inset])
-    # The frame is 16:9 whatever the comp's format, so the right edge follows it.
+    # The right edge follows the 16:9 frame.
     text["box"].setExpression(f"{_frame_width_expr()} - {pad}", 2)
     _set_knob_value(text, "xjustify", xjustify)
     _set_knob_value(text, "yjustify", "bottom")
@@ -77,9 +75,7 @@ def _make_hud_text(
 
 
 def make_text_nodes():
-    # Sized once, from the comp's format. Text2 fixes each character's size
-    # when its message is set, so an expression on font_size would not follow
-    # a later format change: rebuild the node after one.
+    # Sized once; rebuild the node after a format change.
     size = HUD_FONT_SIZE * nuke.root().format().height() / HUD_LAYOUT_HEIGHT
     frame_num_text = _make_hud_text("Frame_Number", size, size, size, "right")
     department_text = _make_hud_text("department_text", size, size * 5, 0, "left")
@@ -114,11 +110,7 @@ def update_text_messages(
 
 
 def get_in_out():
-    """
-    Returns the in/out cut frames for the current shot.
-    Falls back to the script's own frame range if the shot cannot be found in
-    ShotGrid or is missing cut_in / cut_out there.
-    """
+    """The shot's cut from ShotGrid, or the script's range if that fails."""
     curr_shot = get_shot_code()
     try:
         shot = ShotGrid.connect(DB_Config).get_shot(code=curr_shot)
@@ -134,7 +126,7 @@ def get_in_out():
 
 
 def default_frame_range() -> list[int]:
-    """The shot's cut with TAILS frames baked in on each side."""
+    """The shot's cut plus tails."""
     first, last = get_in_out()
     return [first - TAILS, last + TAILS]
 
@@ -146,13 +138,12 @@ def get_date():
 
 
 def get_shot_code():
-    """A comp is `shot/<shot>/comp/<any name>.nk`, so the shot is the folder,
-    not the file name."""
+    """The shot folder the comp is saved in."""
     return os.path.basename(os.path.dirname(os.path.dirname(nuke.root().name())))
 
 
 def next_export_path(group) -> Path:
-    """The next edit delivery for this shot. The MOV_write creates the folder."""
+    """The next edit delivery for this shot."""
     department = DEPARTMENTS[getDepartment(group)]
     shot_code = get_shot_code()
     folder = edit_shot_directory(shot_code)
@@ -160,7 +151,7 @@ def next_export_path(group) -> Path:
 
 
 def latest_export(group) -> Path | None:
-    """The newest delivery of this shot by the node's department, whoever made it."""
+    """The department's newest delivery of this shot, by anyone."""
     shot_code = get_shot_code()
     department = DEPARTMENTS[getDepartment(group)]
     folder = edit_shot_directory(shot_code)
@@ -178,7 +169,7 @@ def latest_export(group) -> Path | None:
 
 
 def created(path: Path) -> str:
-    """When a delivery was written. Each is written once, so this is its mtime."""
+    """When a delivery was written."""
     stamp = datetime.datetime.fromtimestamp(path.stat().st_mtime)
     return stamp.strftime("%m/%d/%Y %I:%M %p")
 
@@ -192,13 +183,11 @@ def refresh_latest_export(group) -> Path | None:
 
 
 def _button(function_name):
-    """A saved comp keeps a knob's script as text, so the script only names a
-    function here; a fix to the function then reaches nodes made before it."""
+    """A knob script that calls `function_name`, so fixes reach saved nodes."""
     return f"import skd_write_node; skd_write_node.{function_name}(nuke.thisNode())"
 
 
 def export_mov(group):
-    # A second export is a new delivery; it must not overwrite the first.
     write = group.node("MOV_write")
     path = next_export_path(group)
     write["file"].setValue(path.as_posix())
@@ -212,8 +201,7 @@ def export_mov(group):
 
 @contextmanager
 def proxy_off() -> Generator[None, None, None]:
-    """Proxy reads each 1080 render at half size, which would halve the movie's
-    detail; the review Reformat shrinks the full frame instead."""
+    """Proxy mode would halve the movie's detail."""
     root = nuke.root()
     saved = root["proxy"].value()
     root["proxy"].setValue(False)
@@ -247,16 +235,12 @@ def is_shot_comp() -> bool:
 
 
 def on_script_load() -> None:
-    """Match a shot comp that was just opened to ShotGrid.
-
-    The project's frame range becomes the shot's cut plus tails, and every SKD
-    Write node in it gets that range, today's date and its latest export.
-    """
+    """Match an opened shot comp's frame range and SKD Write nodes to ShotGrid."""
     if not is_shot_comp():
         return
     frame_range = shotgrid_frame_range()
     if frame_range is not None:
-        # The project matches the export range, so the viewer plays what exports.
+        # So the viewer plays what exports.
         root = nuke.root()
         root["first_frame"].setValue(frame_range[0])
         root["last_frame"].setValue(frame_range[1])
@@ -266,11 +250,7 @@ def on_script_load() -> None:
 
 
 def shotgrid_frame_range() -> list[int] | None:
-    """The shot's cut plus tails from ShotGrid, or None if it can't be read.
-
-    Quiet, unlike `get_in_out`: opening a comp offline keeps the saved range
-    rather than interrupting with a message.
-    """
+    """Like `default_frame_range`, but None rather than a message on failure."""
     if not get_shot_code():
         return None
     try:
@@ -301,7 +281,7 @@ def _frame_width_expr() -> str:
 
 
 def aspect_value_expr() -> str:
-    """The chosen ratio as a number; an expression so renders need no Python."""
+    """The chosen ratio as an expression, so renders need no Python."""
     expr = "16/9"
     for index, value in reversed(list(enumerate(ASPECT_RATIOS.values()))):
         expr = f"{ASPECT_KNOB} == {index} ? {value} : ({expr})"
@@ -342,8 +322,7 @@ def make_aspect_nodes(input_node):
 
 
 def make_timecode_node():
-    """Editorial lines a new delivery up by timecode, so the movie's timecode
-    must count shot frames: frame 1001 is 00:00:41:17."""
+    """Timecode counts shot frames, so editorial can line deliveries up."""
     timecode_node = nuke.createNode("AddTimeCode")
     _set_knob_value(timecode_node, "startcode", "00:00:00:00")
     _set_knob_value(timecode_node, "fps", 24)
@@ -353,7 +332,7 @@ def make_timecode_node():
 
 
 def make_review_reformat():
-    """Scales the 16:9 frame to REVIEW_HEIGHT for the movie, so it is 3840x2160."""
+    """Scale the frame to UHD."""
     reformat = nuke.createNode("Reformat")
     _set_knob_value(reformat, "type", "scale")
     reformat["scale"].setExpression(f"{REVIEW_HEIGHT} / root.format.height")
@@ -361,7 +340,7 @@ def make_review_reformat():
 
 
 def make_MOV_node():
-    # The file path is set by makeUI, once the department dropdown exists.
+    # export_mov sets the file path.
     write_node = nuke.createNode("Write")
     write_node.setName("MOV_write")
     write_node["file_type"].setValue("mov64")
@@ -498,7 +477,7 @@ def getDepartment(group) -> str:
 
 
 def current_user() -> User | None:
-    """The artist running Nuke, or None if people.json or ShotGrid lacks them."""
+    """The artist running Nuke, if ShotGrid knows them."""
     user_id = current_shotgrid_id()
     if user_id is None:
         return None
@@ -522,18 +501,18 @@ def shot_tasks() -> list[Task]:
 
 
 def task_label(task: Task) -> str:
-    """Tasks are often named after their step, so the step tells them apart."""
+    """Name and step, since tasks are often named after their step."""
     return f"{task.content} ({task.step})" if task.step else task.content or ""
 
 
 def find_task(label: str) -> Task | None:
-    """The task a ShotGrid Task menu entry names. Older nodes list bare names."""
+    """The task a menu entry names; older nodes list bare names."""
     return next((t for t in shot_tasks() if label in (task_label(t), t.content)), None)
 
 
 def find_review_playlist(department: str) -> Playlist | None:
     """The newest playlist named `<M/D/YY> ...` that names `department`."""
-    # A whole word, so "FX" does not pick up a CFX playlist; any capitalization.
+    # Whole word, so "FX" doesn't match "CFX".
     names_department = re.compile(rf"\b{re.escape(department)}\b", re.IGNORECASE)
     newest: Playlist | None = None
     newest_date = None
@@ -561,8 +540,7 @@ def create_new_shot_version(group):
             "Export one first."
         )
         return
-    # A movie from this session is the one the artist means to send. Anything
-    # else (an earlier session's, or another artist's) is confirmed first.
+    # Confirm a movie the artist didn't just export.
     if video_path not in _exported_this_session and not nuke.ask(
         "This movie will be sent to ShotGrid:\n\n"
         f"{video_path}\nCreated {created(video_path)}\n\n"
@@ -608,7 +586,7 @@ def create_new_shot_version(group):
         PlayblastVersionUploadRequest(
             entity=ShotEntity(get_shot_code()),
             movie_path=video_path,
-            # The delivery's name, so the Version and the edit file match.
+            # Same name as the edit file.
             version_name=video_path.stem,
             description=group["shotgrid_description"].value() or None,
             artist_id=current_shotgrid_id(),
@@ -649,8 +627,7 @@ def main():
         # input_node
         input_node = nuke.createNode("Input")
 
-        # Expressions rather than a format, so the node follows the comp's
-        # format when that changes.
+        # Expressions, so it follows the comp's format.
         reformat_node = make_aspect_nodes(input_node)
 
         # All text nodes
