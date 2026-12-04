@@ -1,10 +1,4 @@
-"""The Load button of the BrushCardScene group (`toolsets/brush_card_scene.nk`).
-
-FLO is loaded twice, from one pinned version. Its set dressing rides along
-with the sets, which go where Houdini puts them (`/sets/<name>`) and are scaled
-from meters to cm. Its camera edits are converted by `flo_camera` and stored in
-the `flo_camera` GeoScript over the published camera, which is left in cm.
-"""
+"""Callbacks of the BrushCardScene group (`toolsets/brush_card_scene.nk`)."""
 
 from __future__ import annotations
 
@@ -51,11 +45,7 @@ def _this_group() -> nuke.Group:
 
 
 def load() -> None:
-    """Fill the camera, FLO and set paths, and tell the artist what is missing.
-
-    A failed ShotGrid lookup leaves the set paths alone, so ones typed in by
-    hand are kept.
-    """
+    """Fill the camera, FLO and set paths, and report what's missing."""
     from pipe.core.shotgrid import ShotGridError
 
     node = _this_group()
@@ -118,8 +108,7 @@ def _set_flo_camera(node: nuke.Group, flo: Path | None) -> None:
         flo_camera.camera_layer_text(flo.as_posix()) if flo else flo_camera.EMPTY_LAYER
     )
     _internal(node, FLO_CAMERA)["usd_source"].fromScript(text)
-    # Camera1 doesn't recook for a GeoScript edit once it has a camera, so a
-    # second Load in a session would keep the old one; reloading cam does it.
+    # Camera1 doesn't recook for a GeoScript edit, so reload it.
     reload = _internal(node, CAM)["reload"]
     if isinstance(reload, nuke.Script_Knob):
         reload.execute()

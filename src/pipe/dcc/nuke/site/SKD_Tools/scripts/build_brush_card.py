@@ -1,8 +1,4 @@
-"""Builds a BrushCard group: a GeoCard textured with strokes from the library.
-
-Each texture slot is a Read feeding one Switch, whose input order is the slot
-order. `brush_card` adds slots and drives the Switch from `texture_index`.
-"""
+"""Builds a BrushCard group: a GeoCard textured with strokes from the library."""
 
 from __future__ import annotations
 
@@ -20,8 +16,7 @@ GEOCARD_MATERIAL_INPUT = 1
 # Shot scenes are in centimeters, so a new card is 1 m wide.
 DEFAULT_UNIFORM_SCALE = 100.0
 
-# A missing module is tolerated so a saved comp still loads and renders where
-# SKD_Tools is not on the path, such as `nuke -t` on the farm.
+# Saved comps must still load on the farm, where SKD_Tools isn't on the path.
 ON_CREATE = """try:
     import brush_card
 except ImportError:
@@ -71,11 +66,7 @@ def _build_internals(group: nuke.Group) -> None:
         switch["which"].setExpression(f"max(parent.{brush_card.INDEX_KNOB}, 0)")
         switch.setXYpos(0, 60)
 
-        # Hidden frames (index -1) are made transparent in the image. Disabling
-        # the GeoCard instead would drop it on every frame once a GeoMerge is
-        # downstream, as in BrushCardScene: the stage reads `disable` outside
-        # any frame. A card with no texture at all renders an opaque rectangle,
-        # so the texture is blanked rather than removed.
+        # Blank hidden frames; disabling the GeoCard would hide it on every frame.
         hide = nuke.nodes.Multiply(name=HIDE_NODE, channels="rgba")
         hide.setInput(0, switch)
         hide["value"].setExpression(f"parent.{brush_card.INDEX_KNOB} < 0 ? 0 : 1")
@@ -148,7 +139,7 @@ def _add_user_knobs(group: nuke.Group) -> None:
     increment.clearFlag(nuke.STARTLINE)
     group.addKnob(increment)
 
-    # Driven by `brush_card`; INVISIBLE is saved with the script, unlike setVisible.
+    # INVISIBLE is saved with the script; setVisible isn't.
     count = nuke.Int_Knob(brush_card.COUNT_KNOB, "texture count")
     count.setValue(0)
     for knob in (

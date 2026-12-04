@@ -42,8 +42,6 @@ def match_shot_comp_to_shotgrid():
     skd_write_node.on_script_load()
 
 
-# Sets each opened shot comp's frame range from ShotGrid, and refreshes its
-# SKD Write nodes.
 nuke.addOnScriptLoad(match_shot_comp_to_shotgrid)
 
 
