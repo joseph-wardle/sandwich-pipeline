@@ -60,17 +60,25 @@ def burn_hud_frames(
     resolution: tuple[int, int],
     *,
     start_frame: int,
+    background: str | None = None,
 ) -> None:
-    """Burn `content` onto a PNG sequence, writing a sibling PNG sequence."""
-    chain = apply_hud(
-        ffmpeg.input(input_pattern, start_number=start_frame), content, resolution
-    )
+    """Burn `content` onto a PNG sequence, writing a sibling PNG sequenc"""
+    frames = ffmpeg.input(input_pattern, start_number=start_frame)
+    if background is not None:
+        frames = _over_color(frames, background, resolution)
+    chain = apply_hud(frames, content, resolution)
     try:
         ffmpeg.output(
             chain, output_pattern, start_number=start_frame
         ).overwrite_output().run()
     except ffmpeg.Error as exc:
         raise FFmpegEncodeError.from_exc(exc, Path(output_pattern)) from exc
+
+
+def _over_color(frames: Any, color: str, resolution: tuple[int, int]) -> Any:
+    width, height = resolution
+    backdrop = ffmpeg.input(f"color=c={color}:s={width}x{height}", f="lavfi")
+    return ffmpeg.overlay(backdrop, frames, shortest=1, format="rgb")
 
 
 def encode_movie(

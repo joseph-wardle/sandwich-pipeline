@@ -48,13 +48,11 @@ _GUIDES_TO_DISABLE = (
 
 class HPlayblaster(Playblaster):
     _camera_path: str | None
-    _color_scheme: hou.EnumValue | None
     _shot: Shot
     _tails: tuple[int, int]
 
     def __init__(self) -> None:
         self._camera_path = None
-        self._color_scheme = None
         self._tails = (0, 0)
 
     def configure(
@@ -62,13 +60,12 @@ class HPlayblaster(Playblaster):
         shot: Shot,
         tails: tuple[int, int] = (0, 0),
         camera_path: str | None = None,
-        color_scheme: hou.EnumValue | None = None,
+        background: str | None = None,
     ) -> "HPlayblaster":
-        """`color_scheme` is a `hou.viewportColorScheme` drawn for this capture only."""
         self._shot = shot
         self._tails = tails
         self._camera_path = camera_path.strip() or None if camera_path else None
-        self._color_scheme = color_scheme
+        self.background = background
         return self
 
     def _hud_content(self, shot: Shot, start_frame: int) -> HudContent:
@@ -108,7 +105,6 @@ class HPlayblaster(Playblaster):
 
         with (
             _applied_viewport_camera(viewport, self._camera_path),
-            _applied_color_scheme(viewport, self._color_scheme),
             _clean_viewport(scene_viewer, viewport),
         ):
             _run_flipbook(scene_viewer, viewport, flip)
@@ -118,12 +114,6 @@ class HPlayblaster(Playblaster):
 
     def playblast(self) -> list[PreviewClip]:
         return [super()._do_playblast(self._shot, tails=self._tails)]
-
-
-def viewport_color_scheme() -> hou.EnumValue:
-    """The `hou.viewportColorScheme` the playblast viewport is drawing with now."""
-    _, viewport = _scene_viewer_and_viewport()
-    return viewport.settings().colorScheme()
 
 
 def _scene_viewer_and_viewport() -> tuple[hou.SceneViewer, hou.GeometryViewport]:
@@ -230,24 +220,6 @@ def _applied_viewport_camera(
                 viewport.useDefaultCamera()
         except Exception:
             pass
-
-
-@contextmanager
-def _applied_color_scheme(
-    viewport: hou.GeometryViewport,
-    color_scheme: hou.EnumValue | None,
-) -> Generator[None, None, None]:
-    if color_scheme is None:
-        yield
-        return
-
-    settings = viewport.settings()
-    original = settings.colorScheme()
-    settings.setColorScheme(color_scheme)
-    try:
-        yield
-    finally:
-        settings.setColorScheme(original)
 
 
 @contextmanager

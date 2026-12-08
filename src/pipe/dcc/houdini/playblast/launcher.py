@@ -54,7 +54,7 @@ def launch_playblast(description: str = "") -> None:
         dialog.custom_camera_path if dialog.selected_source_mode == "custom" else None
     )
     playblaster = HPlayblaster().configure(
-        shot, camera_path=camera_path, color_scheme=dialog.color_scheme
+        shot, camera_path=camera_path, background=dialog.background
     )
     try:
         clips = playblaster.playblast()
