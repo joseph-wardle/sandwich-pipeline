@@ -1,10 +1,17 @@
-"""ShotGrid channel: who is downstream, and one Note on the deliverable to them."""
+"""ShotGrid channel: who is downstream, and a Note on the deliverable to each of them."""
 
 from __future__ import annotations
 
 import logging
 
-from pipe.core.shotgrid import Asset, Shot, ShotGrid, ShotGridNotFound, User
+from pipe.core.shotgrid import (
+    Asset,
+    Shot,
+    ShotGrid,
+    ShotGridNotFound,
+    ShotGridWriteError,
+    User,
+)
 from pipe.core.util.users import current_shotgrid_id
 
 log = logging.getLogger(__name__)
@@ -40,27 +47,37 @@ def find_assignees(
     }
 
 
-def send_note(
+def send_notes(
     conn: ShotGrid,
     *,
     deliverable: Shot | Asset,
     to: list[User],
     subject: str,
     body: str,
-) -> None:
-    """Write the Note, from the person publishing.
+) -> list[User]:
+    """Write each person their own Note from the publisher, and return failures.
 
     Raises:
-        ShotGridError: the Note write failed.
+        ShotGridError: the author lookup failed.
     """
-    conn.create_note(
-        subject=subject,
-        content=body,
-        links=[deliverable],
-        to=to,
-        author=_author(conn),
-        note_type=PUBLISH_NOTE_TYPE,
-    )
+    author = _author(conn)
+    unwritten = []
+    for user in to:
+        try:
+            conn.create_note(
+                subject=subject,
+                content=body,
+                links=[deliverable],
+                to=[user],
+                author=author,
+                note_type=PUBLISH_NOTE_TYPE,
+            )
+        except ShotGridWriteError:
+            log.exception(
+                "Could not write the publish Note to %s", user.name or user.id
+            )
+            unwritten.append(user)
+    return unwritten
 
 
 def _author(conn: ShotGrid) -> User | None:
