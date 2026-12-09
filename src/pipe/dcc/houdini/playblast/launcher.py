@@ -56,7 +56,7 @@ def launch_playblast(description: str = "") -> None:
     # Editorial conforms shot playblasts with tails; a custom range has none.
     tails = (0, 0) if custom else (head_handle(shot.frame_range[0]), HANDLE_DURATION)
     playblaster = HPlayblaster().configure(
-        shot, tails=tails, camera_path=camera_path, color_scheme=dialog.color_scheme
+        shot, tails=tails, camera_path=camera_path, background=dialog.background
     )
     try:
         clips = playblaster.playblast()

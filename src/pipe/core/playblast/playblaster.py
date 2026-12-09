@@ -31,6 +31,7 @@ class Playblaster(metaclass=ABCMeta):
     """Cross-DCC playblast base."""
 
     resolution: tuple[int, int] = DEFAULT_RESOLUTION
+    background: str | None = None
 
     @abstractmethod
     def _frame_rate(self) -> int:
@@ -128,8 +129,8 @@ class Playblaster(metaclass=ABCMeta):
         frame_start: int,
     ) -> str:
         """Burn `content` onto the rendered frames as a sibling `.hud`
-        sequence. Returns the basename every consumer should read from."""
-        if content.is_empty():
+        sequence, laid over `self.background` if set."""
+        if content.is_empty() and self.background is None:
             return image_basename
         hud_basename = image_basename + ".hud"
         try:
@@ -139,6 +140,7 @@ class Playblaster(metaclass=ABCMeta):
                 content,
                 self.resolution,
                 start_frame=frame_start,
+                background=self.background,
             )
         except Exception as exc:
             raise PlayblastError(str(exc) or exc.__class__.__name__) from exc
