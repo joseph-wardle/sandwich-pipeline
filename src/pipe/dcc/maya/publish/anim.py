@@ -12,11 +12,12 @@ if TYPE_CHECKING:
 
 import maya.cmds as mc
 
+from pipe.core.publish import current_version, version_name
 from pipe.core.struct.timeline import Timeline, preroll_warning
 from pipe.core.ui import MessageDialog
 from pipe.dcc.maya.playblast import AnimPlayblastDialog
 
-from .anim_index import entries_to_json, index_key, read_anim_index
+from .anim_index import entries_to_json, index_key, read_anim_index, reindex
 from .anim_lock import confirm_locked_republish
 from .namespaces import namespace_of
 from .rig_selection import PublishSelection, select_rigs_to_publish
@@ -53,6 +54,7 @@ class AnimPublisher(VersionPublisher):
     _timeline: Timeline
     _init_success: bool
     _selection: PublishSelection
+    _previous: str
 
     def __init__(self) -> None:
         super().__init__(use_sg_entity=False)
@@ -106,11 +108,22 @@ class AnimPublisher(VersionPublisher):
         self._selection = selection
         self._target = selection.target
         self._choice = selection.choice
-        mc.select(*selection.sets_to_export, replace=True)
-
+        previous = current_version(selection.target.current)
+        self._previous = (
+            "the previous version" if previous is None else version_name(previous)
+        )
         return True
 
     def _mayausd_export_and_finalize(self) -> None:
+        exporting = self._selection.sets_to_export
+        if not exporting:
+            # Only removing rigs
+            reindex(
+                self._target.current, self._publish_path, self._selection.anims_to_keep
+            )
+            return
+
+        mc.select(*exporting, replace=True)
         # The origin keys exist only while the export runs: the scene is saved
         # before this, and the undo on exit hands the artist their scene back
         # unchanged.
@@ -143,8 +156,10 @@ class AnimPublisher(VersionPublisher):
         }
 
     def _detail(self) -> str:
+        # Read inside the announcement's parentheses: "(v006, yoon, removed chubby)".
         rigs = ", ".join(
-            namespace_of(cache_set) for cache_set in self._selection.sets_to_export
+            [namespace_of(cache_set) for cache_set in self._selection.sets_to_export]
+            + [f"removed {entry.name}" for entry in self._selection.anims_to_remove]
         )
         warning = preroll_warning(self._shot)
         return f"{rigs}\n{warning}" if warning else rigs
@@ -157,6 +172,13 @@ class AnimPublisher(VersionPublisher):
             warnings.append(
                 "Kept from the previous publish:\n"
                 + "\n".join(f"    • {entry.name}" for entry in kept)
+            )
+        if removed := self._selection.anims_to_remove:
+            warnings.append(
+                "Removed from the shot:\n"
+                + "\n".join(f"    • {entry.name}" for entry in removed)
+                + f"\nTo bring them back, make {self._previous} current in "
+                "Version History."
             )
 
         exported = {

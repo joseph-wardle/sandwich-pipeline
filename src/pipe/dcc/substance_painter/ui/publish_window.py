@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from math import log2
+import re
 from re import findall
 from typing import TYPE_CHECKING
 
@@ -53,6 +54,8 @@ from pipe.core.util import checkbox_callback_helper, dict_index
 from pipe.core.util.paths import get_repo_root
 
 log = logging.getLogger(__name__)
+
+_VARIANT_NAME = re.compile(r"[a-z][a-z_\d]*")
 
 _CANCELLED_BEFORE_EXPORT_MESSAGE = "Publish cancelled. No textures were exported."
 _CANCELLED_DURING_EXPORT_MESSAGE = (
@@ -172,7 +175,7 @@ class SubstancePublishWindow(QMainWindow, ButtonPair):
             items=mat_items,
             default_value=mat_default,
             editable=True,
-            validator=QRegExpValidator(QRegExp("[a-z][a-z_\\d]*")),
+            validator=QRegExpValidator(QRegExp(_VARIANT_NAME.pattern)),
         )
 
         project_variant = self._identity.variant
@@ -375,6 +378,16 @@ class SubstancePublishWindow(QMainWindow, ButtonPair):
             return
 
         mat_var = self.mat_var.strip() or "default"
+        if not _VARIANT_NAME.fullmatch(mat_var):
+            suggestion = re.sub(r"[^a-z\d]+", "_", mat_var.lower()).strip("_")
+            MessageDialog(
+                get_main_qt_window(),
+                f"Material variant '{mat_var}' can't be published: variant names "
+                "use only lowercase letters, digits and underscores (Houdini "
+                f"can't build one with spaces). Type a name such as '{suggestion}'.",
+                "Publish Textures",
+            ).exec_()
+            return
         material_layer = self.material_layer.strip() or "default"
 
         asset_label = (

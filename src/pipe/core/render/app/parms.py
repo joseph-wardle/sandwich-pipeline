@@ -7,16 +7,19 @@ from typing import Any
 
 from Qt import QtCore, QtWidgets
 
-from pipe.core.render.app import widgets
+from pipe.core.render.app import theme, widgets
 from pipe.core.render.app.departments import DepartmentPanel
 from pipe.core.render.app.form import ParmForm
 from pipe.core.render.app.scene_graph import SceneGraphPanel
 from pipe.core.render.app.session import HoudiniSession
-from pipe.core.render.app.widgets import TITLE, LogViewer, tell
+from pipe.core.render.app.shot_header import ShotHeader
+from pipe.core.render.app.log_viewer import LogViewer
+from pipe.core.render.app.widgets import TITLE, tell
 from pipe.core.render.protocol import (
     OPEN,
     PUBLISH_LIGHTING,
     REMOVE_INSTANCE,
+    REVERT,
     SAVE,
     SEND,
     SET_DEPARTMENT,
@@ -27,7 +30,6 @@ from pipe.core.render.protocol import (
 )
 from pipe.core.ui.publish_dialog import PublishChoice
 
-_TITLE_INSET = 12
 _BUSY_WORDS = {
     OPEN: "Opening {shot} in Houdini…",
     SET_DEPARTMENT: "Loading {shot}'s department layers…",
@@ -43,11 +45,11 @@ _FRAME_RANGES = {
     "off": "the hip's current frame only",
     "stage": "the frame range the stage says",
 }
-_NOTE_STYLE = "QLabel { background-color: #4a3f1c; color: #f3e4b0; border-radius: 4px; padding: 6px; }"
 
 
 class ParmsTab(QtWidgets.QWidget):
-    """The window places `header` above its tabs and `busy_bar` below them.
+    """The window places `header` above its tabs and `busy_bar` below them, and
+    gives `status_pill` to sit beside the shot's name.
 
     `changed` fires when busy, the shown shot or its lighting target change;
     `sent` once Tractor has a job.
@@ -56,62 +58,35 @@ class ParmsTab(QtWidgets.QWidget):
     changed = QtCore.Signal()
     sent = QtCore.Signal()
 
-    header: QtWidgets.QWidget
-    busy_bar: QtWidgets.QWidget
-    _heading: QtWidgets.QLabel
-    _hip: QtWidgets.QLabel
-    _notes: QtWidgets.QLabel
-    _busy_text: QtWidgets.QLabel
-    _scroll: QtWidgets.QScrollArea
-    _scene_graph: SceneGraphPanel
-    _departments: DepartmentPanel
-    _reload: QtWidgets.QPushButton
-    _save: QtWidgets.QPushButton
-    _send: QtWidgets.QPushButton
-    _log: LogViewer
-
-    _houdini: HoudiniSession | None
-    _form: ParmForm | None
-    _layers: list[Layer]
-    lighting_target: LightingTarget | None
-    working: bool
-    _dirty: bool
-    _form_states: dict[str, dict[str, Any]]
-    shown: str | None
-
-    def __init__(self, log: LogViewer, lighting_tools: QtWidgets.QWidget) -> None:
+    def __init__(
+        self,
+        log: LogViewer,
+        lighting_tools: QtWidgets.QWidget,
+        status_pill: QtWidgets.QWidget,
+    ) -> None:
         super().__init__()
         self._log = log
-        self._houdini, self._form, self.lighting_target = None, None, None
-        self._layers, self.working, self._dirty = [], False, False
-        self._form_states, self.shown = {}, None
-
-        self._heading = QtWidgets.QLabel()
-        self._heading.setStyleSheet("font-size: 18pt; font-weight: bold;")
-        self._heading.setContentsMargins(_TITLE_INSET, 6, 0, 2)
-        self._hip = QtWidgets.QLabel()
-        self._hip.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        self._hip.setWordWrap(True)
-        # Off the window's edge, so the shot reads as a title over the panels.
-        self._hip.setContentsMargins(_TITLE_INSET, 0, 0, 0)
-        self._notes = QtWidgets.QLabel()
-        self._notes.setWordWrap(True)
-        self._notes.setStyleSheet(_NOTE_STYLE)
-        self.header = QtWidgets.QWidget()
-        header_layout = QtWidgets.QVBoxLayout(self.header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        for label in (self._heading, self._hip, self._notes):
-            header_layout.addWidget(label)
+        self._status_pill = status_pill
+        self._houdini: HoudiniSession | None = None
+        self._form: ParmForm | None = None
+        self._layers: list[Layer] = []
+        self._dirty = False
+        # Each shot's open folders and tabs, kept across reloads.
+        self._form_states: dict[str, dict[str, Any]] = {}
+        self.lighting_target: LightingTarget | None = None
+        self.working = False
+        self.shown: str | None = None
+        self.header = ShotHeader(status_pill)
 
         self._scroll = QtWidgets.QScrollArea()
-        self._scroll.setObjectName(widgets.PARMS)
+        self._scroll.setObjectName(theme.PARMS)
         self._scroll.setWidgetResizable(True)
         self._scene_graph = SceneGraphPanel()
         self._departments = DepartmentPanel(lighting_tools)
         self._departments.hide()
         self._departments.changed.connect(self._set_department)
         stage_side = QtWidgets.QWidget()
-        widgets.shade(stage_side, widgets.STAGE)
+        theme.shade(stage_side, theme.STAGE)
         stage_layout = QtWidgets.QVBoxLayout(stage_side)
         stage_layout.setContentsMargins(0, 0, 0, 0)
         stage_layout.addWidget(self._departments)
@@ -123,22 +98,30 @@ class ParmsTab(QtWidgets.QWidget):
         parms_and_stage.setStretchFactor(1, 2)
         parms_and_stage.setSizes([640, 420])
 
-        self._reload = QtWidgets.QPushButton("Reload")
-        self._reload.setToolTip(
-            "Open the render hip from disk again, dropping unsaved edits"
+        self._reload = widgets.button(
+            "Reload",
+            "refresh",
+            "Open the render hip from disk again, dropping unsaved edits",
+            theme.QUIET,
+            self.reload,
         )
-        self._reload.clicked.connect(self.reload)
-        self._save = QtWidgets.QPushButton("Save")
-        self._save.setToolTip("Save these settings into the shot's render hip (Ctrl+S)")
-        self._save.clicked.connect(self.save)
-        self._send = QtWidgets.QPushButton("Send To Tractor")
-        self._send.setToolTip("Save, then render every layer that is on")
-        self._send.setStyleSheet(
-            "QPushButton { font-weight: bold; padding: 6px 18px; }"
+        self._save = widgets.button(
+            "Save",
+            "save",
+            "Save these settings into the shot's render hip (Ctrl+S)",
+            clicked=self.save,
         )
-        self._send.clicked.connect(self._on_send)
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.setContentsMargins(6, 6, 6, 6)
+        self._send = widgets.button(
+            "Send to Tractor",
+            "send",
+            "Save, then render every layer that is on",
+            theme.PRIMARY,
+            self._on_send,
+        )
+        actions = QtWidgets.QWidget()
+        theme.shade(actions, theme.HEADER)
+        buttons = QtWidgets.QHBoxLayout(actions)
+        buttons.setContentsMargins(10, 8, 10, 8)
         buttons.addWidget(self._reload)
         buttons.addWidget(self._save)
         buttons.addStretch(1)
@@ -147,32 +130,45 @@ class ParmsTab(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(parms_and_stage, 1)
-        layout.addLayout(buttons)
+        layout.addWidget(actions)
 
+        self.busy_bar = self._build_busy_bar()
+
+        self._show_empty()
+
+    def _build_busy_bar(self) -> QtWidgets.QWidget:
+        """What Houdini is doing, with a Cancel button."""
         self._busy_text = QtWidgets.QLabel()
+        self._busy_text.setStyleSheet("QLabel { font-weight: 600; }")
         bar = QtWidgets.QProgressBar()
         bar.setRange(0, 0)
-        bar.setMaximumWidth(160)
-        cancel = QtWidgets.QPushButton("Cancel")
-        cancel.clicked.connect(self._cancel)
-        self.busy_bar = QtWidgets.QWidget()
-        busy_layout = QtWidgets.QHBoxLayout(self.busy_bar)
-        busy_layout.setContentsMargins(_TITLE_INSET, 0, 0, 0)
+        bar.setTextVisible(False)
+        bar.setFixedWidth(140)
+        cancel = widgets.button("Cancel", "x", "Stop Houdini", clicked=self._cancel)
+        card = QtWidgets.QFrame()
+        card.setObjectName(theme.CARD)
+        busy_layout = QtWidgets.QHBoxLayout(card)
+        busy_layout.setContentsMargins(12, 6, 8, 6)
+        busy_layout.setSpacing(12)
         busy_layout.addWidget(bar)
         busy_layout.addWidget(self._busy_text, 1)
         busy_layout.addWidget(cancel)
-
-        self._show_empty()
+        busy_bar = QtWidgets.QWidget()
+        busy_row = QtWidgets.QHBoxLayout(busy_bar)
+        busy_row.setContentsMargins(8, 0, 8, 6)
+        busy_row.addWidget(card)
+        return busy_bar
 
     def open(self, code: str) -> None:
         """Open `code`'s render hip in a new Houdini."""
         self.shown = code
-        self._heading.setText(code)
+        self.header.set_title(code)
         self._close_houdini()
         self._forget_form()
         self._departments.hide()
-        self._hip.setText("")
-        self._notes.hide()
+        self.header.set_unsaved(False)
+        self.header.set_hip("")
+        self.header.set_notes([])
         self._scene_graph.show_prims([])
         self._houdini = HoudiniSession(code, self)
         self._houdini.output.connect(self._log.append)
@@ -218,7 +214,10 @@ class ParmsTab(QtWidgets.QWidget):
             self._request(SAVE, then=self._saved)
 
     def publish_lighting(self, choice: PublishChoice) -> None:
-        # Houdini opens the render hip again after, which drops unsaved edits.
+        # Houdini opens the render hip again after, even when it fails, which
+        # drops unsaved edits.
+        code = self.shown
+        assert code is not None
         self.after_unsaved(
             lambda: self._request(
                 PUBLISH_LIGHTING,
@@ -228,6 +227,7 @@ class ParmsTab(QtWidgets.QWidget):
                     "final": choice.final,
                 },
                 then=self._published_lighting,
+                failed=lambda: self._reopen(code),
             ),
             lambda: None,
         )
@@ -254,6 +254,10 @@ class ParmsTab(QtWidgets.QWidget):
     def _remove_instance(self, name: str, position: int) -> None:
         self._edited()
         self._request(REMOVE_INSTANCE, {"name": name, "position": position})
+
+    def _revert(self, names: list[str]) -> None:
+        self._edited()
+        self._request(REVERT, {"names": names})
 
     def _set_department(self, row: str, enabled: bool, version: str) -> None:
         self._edited()
@@ -372,10 +376,9 @@ class ParmsTab(QtWidgets.QWidget):
 
     def _show_reply(self, reply: Reply) -> None:
         if reply.hip is not None:
-            self._hip.setText(_hip_text(reply))
+            self.header.set_hip(_hip_text(reply))
         if reply.notes is not None:
-            self._notes.setText("\n\n".join(reply.notes))
-            self._notes.setVisible(bool(reply.notes))
+            self.header.set_notes(reply.notes)
         if reply.schema is not None:
             self._show_form(reply)
         elif reply.parms is not None and self._form is not None:
@@ -401,11 +404,14 @@ class ParmsTab(QtWidgets.QWidget):
         )
         self._form.edited.connect(self._set_parm)
         self._form.instance_removed.connect(self._remove_instance)
+        self._form.reverted.connect(self._revert)
         self._scroll.setWidget(self._form)
 
     def _opened(self, reply: Reply) -> None:
         self.lighting_target = reply.lighting_target
         self._mark_saved()
+        if any(note.changed for note in reply.notes or []):
+            self._edited()
         self.changed.emit()
 
     def _not_opened(self) -> None:
@@ -435,11 +441,11 @@ class ParmsTab(QtWidgets.QWidget):
 
     def _edited(self) -> None:
         self._dirty = True
-        self._heading.setText(f"{self.shown}  •  unsaved")
+        self.header.set_unsaved(True)
 
     def _mark_saved(self) -> None:
         self._dirty = False
-        self._heading.setText(self.shown or "")
+        self.header.set_unsaved(False)
         if self._form is not None:
             self._form.mark_saved()
         self._departments.mark_saved()
@@ -455,9 +461,11 @@ class ParmsTab(QtWidgets.QWidget):
         self._dirty = False
         self.lighting_target = None
         self._layers = []
-        self._heading.setText(message)
-        self._hip.setText("")
-        self._notes.hide()
+        self.header.set_title(message)
+        self._status_pill.hide()
+        self.header.set_unsaved(False)
+        self.header.set_hip("")
+        self.header.set_notes([])
         self._scene_graph.show_prims([])
         self._departments.hide()
         self._set_busy(None)

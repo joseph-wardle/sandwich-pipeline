@@ -15,6 +15,7 @@ from Qt.QtWidgets import (
     QDialogButtonBox,
     QHBoxLayout,
     QLabel,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -43,6 +44,7 @@ _ATTENTION = "#e5b340"
 _BLOCKED = "#e08282"
 
 _DIM_STYLE = f"color: {_DIM};"
+_LINK_STYLE = "QToolButton { border: none; color: palette(link); }"
 
 _WIDTH = 560
 _GROUP_GAP = 6
@@ -106,8 +108,9 @@ class RigRow:
 class PublishSelection:
     """What the artist chose in the publish dialog."""
 
-    sets_to_export: tuple[str, ...] = attrs.field(validator=attrs.validators.min_len(1))
+    sets_to_export: tuple[str, ...]
     anims_to_keep: tuple[PublishedAnim, ...]
+    anims_to_remove: tuple[PublishedAnim, ...]
     # The version the dialog said this publish becomes.
     target: Target
     choice: PublishChoice
@@ -139,6 +142,8 @@ class _RigSelectDialog(QDialog, DialogButtons):
         super().__init__(parent)
         self._target = shot_target(shot, DEPARTMENT)
         self._rows: list[tuple[RigRow, QCheckBox]] = []
+        # Labels of the absent rigs the artist asked to take out of the shot.
+        self._removing: set[str] = set()
 
         self._init_buttons(True, "Publish", "Cancel")
         self._publish = self.buttons.button(QDialogButtonBox.Ok)
@@ -173,14 +178,17 @@ class _RigSelectDialog(QDialog, DialogButtons):
     def selection(self) -> PublishSelection:
         export: list[str] = []
         keep: list[PublishedAnim] = []
+        remove: list[PublishedAnim] = []
         for row, box in self._rows:
             if row.cache_set is not None and box.isChecked():
                 export.append(row.cache_set)
             elif row.published is not None:
-                keep.append(row.published)
+                removing = row.label in self._removing
+                (remove if removing else keep).append(row.published)
         return PublishSelection(
             sets_to_export=tuple(export),
             anims_to_keep=tuple(keep),
+            anims_to_remove=tuple(remove),
             target=self._target,
             choice=self._publish_rows.choice(),
         )
@@ -213,18 +221,53 @@ class _RigSelectDialog(QDialog, DialogButtons):
         layout.addWidget(box)
         layout.addStretch()
         layout.addWidget(status)
+        if row.state is RigState.ABSENT:
+            layout.addWidget(self._remove_button(row, box, status))
         return line, box
+
+    def _remove_button(
+        self, row: RigRow, box: QCheckBox, status: QLabel
+    ) -> QToolButton:
+        """Remove, or Keep to take it back."""
+        button = QToolButton()
+        button.setText("Remove")
+        button.setStyleSheet(_LINK_STYLE)
+        button.setCursor(QtCore.Qt.PointingHandCursor)
+        # So the status beside it doesn't shift when it reads Keep.
+        button.setFixedWidth(button.sizeHint().width())
+
+        def toggle() -> None:
+            removing = row.label not in self._removing
+            if removing:
+                self._removing.add(row.label)
+            else:
+                self._removing.discard(row.label)
+            font = box.font()
+            font.setStrikeOut(removing)
+            box.setFont(font)
+            status.setText("not in this scene — removing" if removing else row.status)
+            status.setStyleSheet(
+                f"color: {_ATTENTION if removing else _STATUS_COLOR[row.state]};"
+            )
+            button.setText("Keep" if removing else "Remove")
+            self._update_ready()
+
+        button.clicked.connect(toggle)
+        return button
 
     def _update_ready(self) -> None:
         publishing = sum(1 for _, box in self._rows if box.isChecked())
+        removing = len(self._removing)
         keeping = sum(
-            1 for row, box in self._rows if not box.isChecked() and row.published
+            1
+            for row, box in self._rows
+            if not box.isChecked() and row.published and row.label not in self._removing
         )
-        self._publish.setEnabled(bool(publishing))
+        self._publish.setEnabled(bool(publishing or removing))
 
         # Qt delivers no tooltip to a disabled widget, so the footer is where a
         # greyed-out Publish gets to say why.
-        if not publishing:
+        if not publishing and not removing:
             anything_publishable = any(
                 row.state is not RigState.UNPUBLISHABLE and row.cache_set is not None
                 for row, _ in self._rows
@@ -237,8 +280,22 @@ class _RigSelectDialog(QDialog, DialogButtons):
             self._summary.setStyleSheet(f"color: {_BLOCKED};")
             return
 
-        kept = f", keeping {keeping}" if keeping else ""
-        self._summary.setText(f"Publishing {_rig_count(publishing)}{kept}")
+        # Only the first count names what is counted: "Removing 1 rig, keeping 3".
+        (verb, count), *rest = [
+            (verb, count)
+            for verb, count in (
+                ("Publishing", publishing),
+                ("removing", removing),
+                ("keeping", keeping),
+            )
+            if count
+        ]
+        self._summary.setText(
+            ", ".join(
+                [f"{verb.capitalize()} {_rig_count(count)}"]
+                + [f"{verb} {count}" for verb, count in rest]
+            )
+        )
         self._summary.setStyleSheet(_DIM_STYLE)
 
 
@@ -333,7 +390,8 @@ def _absent_row(entry: PublishedAnim) -> RigRow:
             "The shot has published animation for this rig, but it is not in "
             "the scene — unloaded, or removed since it was published. The "
             "publish carries its animation forward untouched. Load the "
-            "reference back in if you meant to replace it."
+            "reference back in if you meant to replace it, or remove it if it "
+            "no longer belongs in the shot."
         ),
         cache_set=None,
         published=entry,

@@ -15,7 +15,7 @@ from pipe.core.publish import current_version, version_layer_path
 from .prim_paths import ANIM_CLASS_PATH, RIG_ROOT_PATH, RIG_SCOPE_PATH
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -103,14 +103,35 @@ def read_anim_index(current: Path) -> dict[str, PublishedAnim]:
     return entries
 
 
-def author_rig_entry(
-    root_layer: Sdf.Layer,
-    name: str,
-    anim_layer: Path,
-    rig: RigReference | None,
-) -> None:
+def write_index(root_layer: Sdf.Layer, entries: Iterable[PublishedAnim]) -> None:
+    """Replace the layer's prims with an index of these rigs, keeping its
+    stage metadata."""
+    edit = Sdf.BatchNamespaceEdit()
+    for spec in root_layer.rootPrims:
+        edit.Add(Sdf.NamespaceEdit.Remove(spec.path))
+    root_layer.Apply(edit)
+    for entry in entries:
+        _author_rig_entry(root_layer, entry)
+
+
+def reindex(current: Path, staged: Path, entries: Sequence[PublishedAnim]) -> None:
+    """Write at `staged` an index of only these rigs, for a publish that
+    exports none. Time codes and units come from the current version."""
+    verify_keepable(entries)
+    layer = Sdf.Layer.CreateNew(str(staged))
+    version = current_version(current)
+    if version is not None:
+        layer.TransferContent(
+            Sdf.Layer.OpenAsAnonymous(str(version_layer_path(current, version)))
+        )
+    write_index(layer, entries)
+    layer.Save()
+
+
+def _author_rig_entry(root_layer: Sdf.Layer, entry: PublishedAnim) -> None:
     """Index one rig: a class prim carrying its animation, and a def that
     references the rig and inherits that class."""
+    name, anim_layer, rig = entry.name, entry.anim_layer, entry.rig
     anim_path = ANIM_CLASS_PATH.AppendChild(name)
     if root_layer.GetPrimAtPath(anim_path):
         raise ValueError(

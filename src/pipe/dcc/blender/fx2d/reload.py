@@ -223,7 +223,11 @@ def _bake_shot_camera(
 def _in_metres(attribute: Usd.Attribute, time: float) -> Any:
     """The camera attribute's value in the stack's metres."""
     value = attribute.Get(time)
-    if attribute.GetResolveInfo(time).GetNode().IsRootNode():
+    info = attribute.GetResolveInfo(time)
+    if (
+        info.GetSource() != Usd.ResolveInfoSourceFallback
+        and info.GetNode().IsRootNode()
+    ):
         return value
     return value * layers.CAMERA_SCALE
 

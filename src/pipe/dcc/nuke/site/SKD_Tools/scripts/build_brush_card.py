@@ -1,4 +1,4 @@
-"""Builds a BrushCard group: a GeoCard textured with a stroke from the library."""
+"""Builds a BrushCard group: a GeoCard textured with strokes from the library."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import brush_card
 
 GROUP_NAME = "BrushCard1"
 PREMULT_KNOB = "premult"
+HIDE_NODE = "Hide"
 
 GEOCARD_SCENE_INPUT = 0
 GEOCARD_MATERIAL_INPUT = 1
@@ -15,8 +16,7 @@ GEOCARD_MATERIAL_INPUT = 1
 # Shot scenes are in centimeters, so a new card is 1 m wide.
 DEFAULT_UNIFORM_SCALE = 100.0
 
-# A missing module is tolerated so a saved comp still loads and renders where
-# SKD_Tools is not on the path, such as `nuke -t` on the farm.
+# Saved comps must still load on the farm, where SKD_Tools isn't on the path.
 ON_CREATE = """try:
     import brush_card
 except ImportError:
@@ -32,6 +32,7 @@ else:
     brush_card.on_knob_changed()
 """
 REFRESH = "import brush_card\nbrush_card.refresh()"
+ADD_TEXTURE = "import brush_card\nbrush_card.add_texture()"
 
 LINKED_TRANSFORM_KNOBS = (
     ("translate", "translate"),
@@ -53,17 +54,26 @@ def build() -> nuke.Group:
 
     # onCreate fired before the internals existed.
     brush_card.sync_names(group)
+    brush_card.add_texture(group)
     brush_card.refresh(group)
     return group
 
 
 def _build_internals(group: nuke.Group) -> None:
     with group:
-        read = nuke.nodes.Read()
-        read.setXYpos(0, 0)
+        # Reads are added per slot by `brush_card.add_texture`.
+        switch = nuke.nodes.Switch()
+        switch["which"].setExpression(f"max(parent.{brush_card.INDEX_KNOB}, 0)")
+        switch.setXYpos(0, 60)
+
+        # Blank hidden frames; disabling the GeoCard would hide it on every frame.
+        hide = nuke.nodes.Multiply(name=HIDE_NODE, channels="rgba")
+        hide.setInput(0, switch)
+        hide["value"].setExpression(f"parent.{brush_card.INDEX_KNOB} < 0 ? 0 : 1")
+        hide.setXYpos(0, 90)
 
         premult = nuke.nodes.Premult()
-        premult.setInput(0, read)
+        premult.setInput(0, hide)
         premult["disable"].setExpression(f"!parent.{PREMULT_KNOB}")
         premult.setXYpos(0, 120)
 
@@ -84,12 +94,6 @@ def _build_internals(group: nuke.Group) -> None:
 def _add_user_knobs(group: nuke.Group) -> None:
     group.addKnob(nuke.Tab_Knob("brush_card", "BrushCard"))
 
-    stroke = nuke.Enumeration_Knob(
-        brush_card.STROKE_KNOB, "stroke", [brush_card.PLACEHOLDER]
-    )
-    stroke.setTooltip(f"Stroke image from the library (${brush_card.LIBRARY_ENV_VAR}).")
-    group.addKnob(stroke)
-
     refresh = nuke.PyScript_Knob("refresh", "Refresh", REFRESH)
     refresh.setTooltip("Rescan the stroke library for new or removed files.")
     group.addKnob(refresh)
@@ -108,3 +112,40 @@ def _add_user_knobs(group: nuke.Group) -> None:
         link = nuke.Link_Knob(knob, label)
         link.setLink(f"{brush_card.CARD_NODE}.{knob}")
         group.addKnob(link)
+
+    # Last, because `brush_card.add_texture` appends each slot's knobs.
+    group.addKnob(nuke.Text_Knob("textures_divider", "textures"))
+
+    mode = nuke.Enumeration_Knob(brush_card.MODE_KNOB, "mode", list(brush_card.MODES))
+    mode.setTooltip(
+        "frame ranges: each texture shows over its own frames; the first listed "
+        "wins where ranges overlap.\ncycle: step through the textures in order, "
+        "one every 'increment' frames from 'start frame'."
+    )
+    group.addKnob(mode)
+
+    add = nuke.PyScript_Knob("add_texture", "Add Texture", ADD_TEXTURE)
+    add.setTooltip("Add another texture slot.")
+    group.addKnob(add)
+
+    start = nuke.Int_Knob(brush_card.START_KNOB, "start frame")
+    start.setValue(int(nuke.root().firstFrame()))
+    start.setFlag(nuke.STARTLINE)
+    group.addKnob(start)
+
+    increment = nuke.Int_Knob(brush_card.INCREMENT_KNOB, "increment")
+    increment.setValue(1)
+    increment.setTooltip("Frames each texture holds before the next.")
+    increment.clearFlag(nuke.STARTLINE)
+    group.addKnob(increment)
+
+    # INVISIBLE is saved with the script; setVisible isn't.
+    count = nuke.Int_Knob(brush_card.COUNT_KNOB, "texture count")
+    count.setValue(0)
+    for knob in (
+        count,
+        nuke.Double_Knob(brush_card.INDEX_KNOB, "texture index"),
+        nuke.Double_Knob(brush_card.CYCLE_POS_KNOB, "cycle position"),
+    ):
+        knob.setFlag(nuke.INVISIBLE)
+        group.addKnob(knob)

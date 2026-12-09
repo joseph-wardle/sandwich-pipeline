@@ -1,4 +1,4 @@
-"""What the Sandwich Renderer window and its Houdini session say to each other.
+"""What the Rancher window and its Houdini session say to each other.
 
 The window runs in mayapy, which has Qt but no `hou`, and keeps the shot's
 render hip open in a hython. Each request is one JSON line over a local
@@ -21,6 +21,7 @@ COMMAND = "command"
 OPEN = "open"
 SET_PARM = "set_parm"
 REMOVE_INSTANCE = "remove_instance"
+REVERT = "revert"
 SET_DEPARTMENT = "set_department"
 SAVE = "save"
 SEND = "send"
@@ -118,6 +119,15 @@ class Sent:
 
 
 @dataclass
+class Note:
+    """Something the artist should know about the render hip."""
+
+    text: str
+    # Opening the hip made this change, so it needs saving.
+    changed: bool = False
+
+
+@dataclass
 class Failure:
     """Why Houdini did nothing, worded for the artist, and its traceback."""
 
@@ -133,7 +143,7 @@ class Reply:
     hip_existed: bool = False
     # The lighting hip whose Render Network a new render hip copied, else "".
     seeded_from: str = ""
-    notes: list[str] | None = None
+    notes: list[Note] | None = None
     schema: list[dict[str, Any]] | None = None
     parms: dict[str, ParmState] | None = None
     prims: list[Prim] | None = None
@@ -155,7 +165,7 @@ class Reply:
             hip=raw["hip"],
             hip_existed=raw["hip_existed"],
             seeded_from=raw["seeded_from"],
-            notes=raw["notes"],
+            notes=_optional(raw["notes"], lambda r: [Note(**n) for n in r]),
             schema=raw["schema"],
             parms=_optional(
                 raw["parms"], lambda r: {n: ParmState(**s) for n, s in r.items()}

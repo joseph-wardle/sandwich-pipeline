@@ -23,6 +23,7 @@ from pathlib import Path
 import hou
 from env_sg import DB_Config
 
+from pipe.core.asset.paths import AssetPaths
 from pipe.core.shotgrid import Asset, ShotGrid
 
 from . import textures, update, variants
@@ -643,7 +644,11 @@ class MatlibManager:
 
     def mat_variants(self) -> list[str]:
         asset = self._asset()
-        return _variant_names(asset.material_variants if asset else None, _NO_TEXTURES)
+        geo_variant, _ = self.variants()
+        hip_root = Path(hou.hscriptStringExpression("$HIP"))
+        published = variants.published_material_variants(hip_root, geo_variant)
+        declared = (asset.material_variants or set()) if asset else set()
+        return _variant_names({*declared, *published}, _NO_TEXTURES)
 
     def initialize_defaults(self) -> None:
         _set_string_parm(self._node, "geo_var", self.geo_variants()[0])
@@ -775,8 +780,12 @@ class MatlibManager:
         materials = textures.published_materials(tex_root, hip_root=hip_root)
         if not materials:
             log.warning("No materials to build from %s", tex_root)
-        source = hip_root / variants.GEO_SOURCE_DIR / f"{geo_variant}.usd"
-        return _bound_materials(materials, source)
+        paths = AssetPaths(hip_root)
+        geometry = (
+            paths.publish_source_variant_usd(geo_variant),
+            paths.painter_mesh(geo_variant),
+        )
+        return _bound_materials(materials, geometry)
 
     def _asset(self) -> Asset | None:
         try:
@@ -805,18 +814,24 @@ class MatlibManager:
 
 
 def _bound_materials(
-    materials: Sequence[textures.MaterialSpec], source: Path
+    materials: Sequence[textures.MaterialSpec], geometry: Sequence[Path]
 ) -> Sequence[textures.MaterialSpec]:
-    """Only the texture sets `source` binds."""
-    if not source.is_file():
+    """Only the texture sets some layer in `geometry` binds."""
+    layers = [layer for layer in geometry if layer.is_file()]
+    if not layers:
         log.warning(
-            "No geometry at %s yet, so every published material is built", source
+            "No geometry at %s yet, so every published material is built",
+            ", ".join(map(str, geometry)),
         )
         return materials
-    bound = textures.bound_texture_sets(source)
+    bound = {name for layer in layers for name in textures.bound_texture_sets(layer)}
     skipped = [m.texture_set for m in materials if m.texture_set not in bound]
     if skipped:
-        log.info("Not building %s: nothing in %s binds them", skipped, source)
+        log.info(
+            "Not building %s: nothing in %s binds them",
+            skipped,
+            ", ".join(map(str, layers)),
+        )
     return [m for m in materials if m.texture_set in bound]
 
 

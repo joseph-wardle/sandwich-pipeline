@@ -8,6 +8,7 @@ from pathlib import Path
 from pipe.core.util.paths import get_edit_path
 
 _VERSION_PADDING = 3
+_LABEL_REFUSED = re.compile(r"[^A-Za-z0-9_-]")
 
 
 def next_versioned_basename(
@@ -33,6 +34,23 @@ def next_versioned_basename(
 
     version_token = f"v{highest_version + 1:0{_VERSION_PADDING}d}"
     return f"{normalized_prefix}_{day_token}.{version_token}"
+
+
+def labeled_prefix(prefix: str, label: str) -> str:
+    """`prefix`, with the artist's label after it when there is one."""
+    label = label.strip("_")
+    return f"{prefix}_{label}" if label else prefix
+
+
+def clean_label(text: str) -> str:
+    """What a label keeps of `text`: letters, digits, `_` and `-`, with each
+    space turned into `_`, because it ends up in filenames and Version codes."""
+    return _LABEL_REFUSED.sub("", text.replace(" ", "_"))
+
+
+def basename_preview(prefix: str, *, now: datetime | None = None) -> str:
+    """The name Confirm will give a movie, before its version is known."""
+    return f"{prefix}_{_date_folder(now)}.v{'#' * _VERSION_PADDING}"
 
 
 def existing_filenames(directories: Iterable[Path | str]) -> list[str]:
@@ -76,8 +94,11 @@ def _version_pattern(prefix: str, day_token: str) -> re.Pattern[str]:
 
 
 __all__ = [
+    "basename_preview",
+    "clean_label",
     "edit_shot_directory",
     "existing_filenames",
+    "labeled_prefix",
     "next_delivery_name",
     "next_versioned_basename",
 ]

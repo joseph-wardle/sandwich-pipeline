@@ -15,7 +15,7 @@ from pipe.core.util.text import and_list as _and
 from pipe.core.util.users import resolve_artist_display_name
 
 from .discord import post_message
-from .shotgrid import find_assignees, send_note
+from .shotgrid import find_assignees, send_notes
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ def _announce_on_shotgrid(
             f"Tell {_and(steps)} yourself, and check the console."
         )
     try:
-        send_note(
+        unwritten = send_notes(
             conn,
             deliverable=deliverable,
             to=_everyone(assignees),
@@ -154,13 +154,24 @@ def _announce_on_shotgrid(
     except Exception as exc:
         log.exception("ShotGrid announcement failed")
         return (
-            f"ShotGrid: could not write the note ({exc}). "
+            f"ShotGrid: could not write the notes ({exc}). "
             f"Tell {_and(steps)} yourself, and check the console."
         )
+    unwritten_ids = {user.id for user in unwritten}
     told = [
-        f"{_name(user)} ({step})" for step, users in assignees.items() for user in users
+        f"{_name(user)} ({step})"
+        for step, users in assignees.items()
+        for user in users
+        if user.id not in unwritten_ids
     ]
-    line = f"ShotGrid: noted {_and(told)}." if told else "ShotGrid: note written."
+    line = "ShotGrid:"
+    if told:
+        line += f" noted {_and(told)}."
+    if unwritten:
+        line += (
+            f" Could not write a note to {_and([_name(user) for user in unwritten])}. "
+            "Tell them yourself, and check the console."
+        )
     if unassigned := [step for step, users in assignees.items() if not users]:
         line += (
             f" No one is assigned to {_and(unassigned)} on {deliverable.code}, "

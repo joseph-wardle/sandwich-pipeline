@@ -36,6 +36,15 @@ def make_skd_write_node():
     skd_write_node.main()
 
 
+def match_shot_comp_to_shotgrid():
+    import skd_write_node
+
+    skd_write_node.on_script_load()
+
+
+nuke.addOnScriptLoad(match_shot_comp_to_shotgrid)
+
+
 def import_render_layers():
     import render_layer_selector
 
@@ -128,9 +137,10 @@ m.addCommand("luma Distort", "nuke.createNode('lumaDistort')", icon="MicrowaveIc
 # m.addCommand("Roughen Edges", "nuke.createNode('roughenEdges')", icon="MicrowaveIcon.png") #broken but worked on previous films
 # lens node
 m.addCommand("Lens", "nuke.createNode('Lens')", icon="MicrowaveIcon.png")
+m.addCommand("CRT Filter", "nuke.createNode('CRT_Filter')", icon="MicrowaveIcon.png")
 print(f"nuke.nodePaste({_TOOLSETS / 'shotTemplate.nk'})")
 m.addCommand("SKD Write Node", "make_skd_write_node()", icon="MicrowaveIcon.png")
-m.addCommand("SKD Open Shot", "choose_shot()", icon="MicrowaveIcon.png")
+m.addCommand("SKD Open Shot", "choose_shot()", "ctrl+shift+o", icon="MicrowaveIcon.png")
 m.addCommand(
     "SKD Read Node", "make_skd_read_node()", "ctrl+shift+r", icon="MicrowaveIcon.png"
 )
