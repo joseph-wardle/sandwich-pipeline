@@ -1,0 +1,14 @@
+Operator:     skd::main::extend_room::1.0
+Label:        Extend Room
+Path:         oplib:/skd::main::Lop/extend_room::1.0?skd::main::Lop/extend_room::1.0
+Icon:         SOP_copyxform
+Table:        Lop
+License:      
+Extra:        
+User:         
+Inputs:       1 to 1
+Subnet:       true
+Python:       false
+Empty:        false
+Modified:     Thu Dec 10 12:02:37 2026
+

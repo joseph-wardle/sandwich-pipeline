@@ -1,0 +1,76 @@
+# Dialog script for skd::main::extend_room::1.0 automatically generated
+
+{
+    name	skd::main::extend_room::1.0
+    script	skd::main::extend_room::1.0
+    label	"Extend Room"
+
+    help {
+    }
+
+    inputlabel	1	"Input Stage"
+    inputlabel	2	"Input 2"
+    inputlabel	3	"Input 3"
+    inputlabel	4	"Input 4"
+
+    parm {
+        name    "room"
+        label   "Room"
+        type    string
+        default { "/sets/shop_interior_fight_scale" }
+    }
+    groupsimple {
+        name    "longer"
+        label   "Longer"
+
+        parm {
+            name    "cut"
+            label   "Cut"
+            type    float
+            default { "2" }
+            range   { -6 9 }
+        }
+        parm {
+            name    "bay"
+            label   "Bay"
+            type    float
+            default { "2.57" }
+            range   { 0.5 6 }
+        }
+        parm {
+            name    "bays"
+            label   "Bays"
+            type    integer
+            default { "0" }
+            range   { 0! 8 }
+        }
+    }
+
+    groupsimple {
+        name    "higher"
+        label   "Higher"
+
+        parm {
+            name    "ceiling_cut"
+            label   "Ceiling Cut"
+            type    float
+            default { "2.6" }
+            range   { 1 3 }
+        }
+        parm {
+            name    "raise"
+            label   "Raise"
+            type    float
+            default { "0" }
+            range   { 0! 3 }
+        }
+        parm {
+            name    "chunk"
+            label   "Largest Copy"
+            type    float
+            default { "1.5" }
+            range   { 0.1 2.5 }
+        }
+    }
+
+}

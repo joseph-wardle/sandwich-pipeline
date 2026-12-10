@@ -1,0 +1,37 @@
+= Extend Room =
+
+"""Makes a shop room longer and its ceiling higher, for one shot."""
+
+The room is cut across, and the slab just before the cut is repeated: along the room in whole bays, up the walls in as few tall copies as Largest Copy allows. Everything past the cut moves on by the added length, set pieces included, so the far end of the room is unchanged. Copies keep their UVs, so textures repeat; nothing is stretched.
+
+Tiles move whole, never cut: each tile belongs to the side its centre is on. The fight-scale tiles repeat every bay, so the copies line up with their neighbours.
+
+@parameters
+
+Room:
+    #id: room
+    The set to extend.
+
+Cut:
+    #id: cut
+    Where along the room (Z, metres) the new bays go in. Keep it in the middle of the room, away from the unique end walls.
+
+Bay:
+    #id: bay
+    The length the tile pattern repeats over. It belongs to the asset: change it only with the asset.
+
+Bays:
+    #id: bays
+    How many bays to add. The room grows by Bays × Bay.
+
+Ceiling Cut:
+    #id: ceiling_cut
+    The height the added wall goes in at. Keep it above the tiles and the wall art.
+
+Raise:
+    #id: raise
+    How far the ceiling rises, in metres. The wall just below Ceiling Cut is copied up to fill it.
+
+Largest Copy:
+    #id: chunk
+    The tallest piece of wall copied at once. A Raise taller than this is split into equal copies, each one a visible repeat of the wall texture. Keep Ceiling Cut minus this above the tiles and the wall art.
