@@ -177,7 +177,8 @@ class PrevisPanel(MayaQWidgetDockableMixin, QWidget):  # type: ignore[misc]
         self._branch_btn = QPushButton("branch", bar)
         self._branch_btn.setStyleSheet(style.TOOLBAR_BUTTON)
         self._branch_btn.setToolTip(
-            "Save a new version of this file (optionally starting a new stream)"
+            "Save this file under a new label. File > Increment & Save makes "
+            "the next version."
         )
         self._branch_btn.clicked.connect(self.branch_file)
         row.addWidget(self._branch_btn)
@@ -304,6 +305,7 @@ class PrevisPanel(MayaQWidgetDockableMixin, QWidget):  # type: ignore[misc]
         def _apply(manifest: SequenceManifest) -> None:
             for code in file_codes:
                 manifest.ensure_shot(code)
+            _adopt_file(manifest, filename)
             manifest.set_membership(filename, list(file_codes))
 
         try:
@@ -422,16 +424,14 @@ class PrevisPanel(MayaQWidgetDockableMixin, QWidget):  # type: ignore[misc]
         return codes.suggest_next(naming.sequence_letter(seq), existing)
 
     def branch_file(self) -> None:
-        """Checkpoint the open file as its next version, optionally on a new stream."""
+        """Fork the open file into a new label stream."""
         if not self._guard_previs_file():
             return
         request = dialogs.prompt_branch(self)
         if request is None:
             return
         try:
-            new_filename = file_ops.branch_current(
-                request.note, new_label=request.new_label
-            )
+            new_filename = file_ops.branch_current(request.label, request.note)
         except file_ops.PrevisFileError as exc:
             MessageDialog(self, str(exc), "Cannot Branch File").exec_()
             return
@@ -929,6 +929,17 @@ class PrevisPanel(MayaQWidgetDockableMixin, QWidget):  # type: ignore[misc]
             "No Previs File",
         ).exec_()
         return False
+
+
+def _adopt_file(manifest: SequenceManifest, filename: str) -> None:
+    """Record a file Maya saved on its own, such as with Increment & Save."""
+    parsed = naming.parse_workspace_filename(filename)
+    if parsed is None:
+        return
+    label, version = parsed
+    manifest.register_file(
+        filename, label, version, None, created_at=state.utcnow_iso()
+    )
 
 
 def _assist(message: str) -> None:

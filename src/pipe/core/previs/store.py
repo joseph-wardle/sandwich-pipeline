@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 MANIFEST_FILENAME = "manifest.json"
 PLAYBLASTS_DIRNAME = "playblasts"
+_SCENE_SUFFIXES = (".mb", ".ma")
 
 
 class ManifestWriteRefused(Exception):
@@ -36,6 +37,21 @@ def playblasts_dir(sequence_code: str, *, previs_root: Path | None = None) -> Pa
     """Directory holding a sequence's playblasts: ``<previs_root>/<seq>/playblasts``."""
     root = previs_root if previs_root is not None else get_previs_path()
     return root / sequence_code / PLAYBLASTS_DIRNAME
+
+
+def workspace_files(
+    sequence_code: str, *, previs_root: Path | None = None
+) -> list[str]:
+    """Every Maya scene in a sequence's folder."""
+    root = previs_root if previs_root is not None else get_previs_path()
+    sequence_dir = root / sequence_code
+    if not sequence_dir.is_dir():
+        return []
+    return sorted(
+        path.name
+        for path in sequence_dir.iterdir()
+        if path.suffix.lower() in _SCENE_SUFFIXES and path.is_file()
+    )
 
 
 def load_manifest(
@@ -112,4 +128,5 @@ __all__ = [
     "playblasts_dir",
     "load_manifest",
     "mutate_manifest",
+    "workspace_files",
 ]
