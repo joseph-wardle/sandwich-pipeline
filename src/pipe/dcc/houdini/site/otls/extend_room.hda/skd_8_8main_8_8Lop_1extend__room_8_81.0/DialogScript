@@ -73,4 +73,99 @@
         }
     }
 
+    groupsimple {
+        name    "dressing"
+        label   "Dressing"
+
+        parm {
+            name    "wall_art"
+            label   "Wall Art"
+            type    toggle
+            default { "1" }
+        }
+        parm {
+            name    "ymin"
+            label   "Bottom"
+            type    float
+            default { "0.9" }
+            range   { 0 3 }
+        }
+        parm {
+            name    "ymax"
+            label   "Top"
+            type    float
+            default { "2.5" }
+            range   { 0 3 }
+        }
+        parm {
+            name    "gap"
+            label   "Gap"
+            type    float
+            default { "0.1" }
+            range   { 0.02 0.5 }
+        }
+        parm {
+            name    "table_sets"
+            label   "Table Sets"
+            type    toggle
+            default { "1" }
+        }
+        parm {
+            name    "spacing"
+            label   "Spacing"
+            type    float
+            default { "2.2" }
+            range   { 1 4 }
+        }
+        parm {
+            name    "left_x"
+            label   "Left Column"
+            type    float
+            default { "-1.9" }
+            range   { -3 0 }
+        }
+        parm {
+            name    "right_x"
+            label   "Right Column"
+            type    float
+            default { "1.65" }
+            range   { 0 3 }
+        }
+        parm {
+            name    "turn"
+            label   "Turn"
+            type    float
+            default { "6" }
+            range   { 0 45 }
+        }
+        parm {
+            name    "seed"
+            label   "Seed"
+            type    integer
+            default { "1" }
+            range   { 0 100 }
+        }
+        parm {
+            name    "loadfromdisk"
+            label   "Load from Disk"
+            type    toggle
+            default { "0" }
+        }
+        parm {
+            name    "version"
+            label   "Version"
+            type    integer
+            default { "1" }
+            range   { 1 20 }
+        }
+        parm {
+            name    "execute"
+            label   "Save to Disk"
+            type    button
+            default { "0" }
+            parmtag { "script_callback" "[hou.pwd().node(f'{n}/cache').parm('execute').pressButton() for n in ('right_wall_art', 'left_wall_art', 'table_sets')]" }
+            parmtag { "script_callback_language" "python" }
+        }
+    }
+
 }

@@ -6,6 +6,8 @@ The room is cut across, and the slab just before the cut is repeated: along the 
 
 Tiles move whole, never cut: each tile belongs to the side its centre is on. The fight-scale tiles repeat every bay, so the copies line up with their neighbours.
 
+The new bays are dressed to match the rest of the room. Copies of both walls' frames, papers, posters, calendar and fish bell fill the wall between Bottom and Top, a Gap apart, from a bay before the cut to a bay past the new ones, around everything already there. Each piece is used before any repeats, and none hangs within 3 m of itself, or 6 m for a poster; a piece from the other wall is turned round to face the room. Copies of the room's table sets stand in two columns down the new bays. Every copy is an instanceable reference, so it keeps its own textures and variants. Edit one by its name, after this node: `right_wall_props/packed/frame__alt01_07`, `frontOfHouse/table_sets/tableSet_07_03`. Save to Disk, then Load from Disk, so the dressing stays put when the set changes.
+
 @parameters
 
 Room:
@@ -35,3 +37,55 @@ Raise:
 Largest Copy:
     #id: chunk
     The tallest piece of wall copied at once. A Raise taller than this is split into equal copies, each one a visible repeat of the wall texture. Keep Ceiling Cut minus this above the tiles and the wall art.
+
+Wall Art:
+    #id: wall_art
+    Hangs more art on both walls around the new bays.
+
+Bottom:
+    #id: ymin
+    The lowest any new art may hang.
+
+Top:
+    #id: ymax
+    The highest any new art may reach.
+
+Gap:
+    #id: gap
+    The space between neighbouring pieces of new art.
+
+Table Sets:
+    #id: table_sets
+    Sets out more table sets in the new bays.
+
+Spacing:
+    #id: spacing
+    The distance between table sets along the room.
+
+Left Column:
+    #id: left_x
+    The centre of the left column of table sets (X, metres).
+
+Right Column:
+    #id: right_x
+    The centre of the right column of table sets (X, metres).
+
+Turn:
+    #id: turn
+    The most a table set turns off straight, in degrees. Half of them are also turned round.
+
+Seed:
+    #id: seed
+    Picks different art, table sets and turns.
+
+Load from Disk:
+    #id: loadfromdisk
+    Uses the saved dressing instead of a new one.
+
+Version:
+    #id: version
+    The saved dressing to load or write.
+
+Save to Disk:
+    #id: execute
+    Writes the current dressing as Version.
