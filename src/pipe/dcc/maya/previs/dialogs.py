@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from Qt.QtGui import QCursor
 from Qt.QtWidgets import (
     QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QInputDialog,
     QLineEdit,
@@ -76,26 +77,42 @@ class WorkspaceChoice:
     migrate: bool = False
 
 
-def _format_workspace_row(record: FileRecord) -> str:
+def _format_workspace_row(filename: str, record: FileRecord | None) -> str:
     """A picker row for one file: ``label · v003 · 2026-07-13 · 4 shots``."""
+    if record is None:
+        parsed = naming.parse_workspace_filename(filename)
+        if parsed is None:
+            return filename
+        label, version = parsed
+        return f"{label} · {naming.version_token(version)}"
     date = record.created_at.split("T", 1)[0] if record.created_at else "—"
     count = len(record.shot_codes)
     shots = "1 shot" if count == 1 else f"{count} shots"
     return f"{record.label} · {naming.version_token(record.version)} · {date} · {shots}"
 
 
+def _workspace_sort_key(filename: str) -> tuple[bool, str, int, str]:
+    """Label then version for named files; files outside the naming go last."""
+    parsed = naming.parse_workspace_filename(filename)
+    if parsed is None:
+        return (True, "", 0, filename)
+    label, version = parsed
+    return (False, label, version, filename)
+
+
 def pick_workspace_file(
     parent: QWidget | None,
-    records: Sequence[FileRecord],
+    filenames: Sequence[str],
+    records: Mapping[str, FileRecord],
     *,
     sequence_code: str,
 ) -> WorkspaceChoice | None:
-    """Pick an existing workspace file or the "New file…" row; None on cancel."""
-    rows = [_format_workspace_row(r) for r in records]
-    filename_by_row = {row: r.filename for row, r in zip(rows, records)}
+    """Pick a workspace file on disk or the "New file…" row; None on cancel."""
+    ordered = sorted(filenames, key=_workspace_sort_key)
+    filename_by_row = {_format_workspace_row(f, records.get(f)): f for f in ordered}
     dialog = FilteredListDialog(
         parent,
-        [*rows, _NEW_FILE_ROW, _MIGRATE_ROW],
+        [*filename_by_row, _NEW_FILE_ROW, _MIGRATE_ROW],
         title="Open Previs File",
         list_label=f"Select a file in sequence {sequence_code}, or start a new one:",
         accept_button_name="Open",
@@ -169,41 +186,48 @@ def prompt_new_label(parent: QWidget | None) -> str | None:
 class BranchRequest:
     """A confirmed branch from prompt_branch."""
 
+    label: str
     note: str
-    new_label: str | None
 
 
 class _BranchDialog(QDialog, DialogButtons):
-    """Note + optional new-stream label; a blank label keeps the current stream."""
+    """New label + optional note; Branch stays disabled until there is a label."""
 
     def __init__(self, parent: QWidget | None) -> None:
         super().__init__(parent)
         self._init_buttons(True, "Branch", "Cancel")
         self.setWindowTitle("Branch Previs File")
 
+        self._label = QLineEdit()
+        self._label.setPlaceholderText(
+            "e.g. blocking (Increment & Save makes the next version)"
+        )
         self._note = QLineEdit()
         self._note.setPlaceholderText("why you're branching (optional)")
-        self._new_label = QLineEdit()
-        self._new_label.setPlaceholderText("blank keeps the current stream")
+        self._accept_button = self.buttons.button(QDialogButtonBox.Ok)
+        self._accept_button.setEnabled(False)
+        self._label.textChanged.connect(
+            lambda text: self._accept_button.setEnabled(bool(text.strip()))
+        )
 
         form = QFormLayout()
+        form.addRow("New label:", self._label)
         form.addRow("Note:", self._note)
-        form.addRow("New label:", self._new_label)
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self.buttons)
 
     def request(self) -> BranchRequest:
-        label = self._new_label.text().strip()
-        return BranchRequest(note=self._note.text().strip(), new_label=label or None)
+        return BranchRequest(
+            label=self._label.text().strip(), note=self._note.text().strip()
+        )
 
 
 def prompt_branch(parent: QWidget | None) -> BranchRequest | None:
-    """Prompt for a branch note and optional new stream label; None on cancel.
+    """Prompt for a new label and an optional note; None on cancel.
 
-    A blank label continues the current file's stream; a filled-in label starts a
-    new stream. file_ops.branch_current validates the label and surfaces any problem.
+    file_ops.branch_current validates the label and surfaces any problem.
     """
     dialog = _BranchDialog(parent)
     if not dialog.exec_():

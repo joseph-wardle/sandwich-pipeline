@@ -8,7 +8,7 @@ from typing import cast
 import maya.cmds as mc
 from env_sg import DB_Config
 
-from pipe.core.previs import load_manifest
+from pipe.core.previs import load_manifest, workspace_files
 from pipe.core.shotgrid import SGEntity, Shot, ShotGrid, is_previs_shot_code
 from pipe.core.ui import MessageDialog
 from pipe.core.util import log_errors
@@ -85,10 +85,11 @@ class MPrevisFileManager(MShotFileManager):
         Returns False when the artist cancels, so the caller skips post-open setup.
         """
         sequence_code = entity.code or ""
-        manifest = load_manifest(sequence_code)
-        records = sorted(manifest.files.values(), key=lambda r: (r.label, r.version))
         choice = dialogs.pick_workspace_file(
-            self._main_window, records, sequence_code=sequence_code
+            self._main_window,
+            workspace_files(sequence_code),
+            load_manifest(sequence_code).files,
+            sequence_code=sequence_code,
         )
         if choice is None:
             return False

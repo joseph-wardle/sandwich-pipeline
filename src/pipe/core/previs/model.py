@@ -274,17 +274,6 @@ class SequenceManifest:
             return
         record.shot_codes = list(codes)
 
-    def next_version(self, label: str) -> int:
-        """The next free version in label's stream: highest seen + 1, else 1.
-
-        Counted from the records in the manifest, not by scanning filenames on disk.
-        """
-        versions = [f.version for f in self.files.values() if f.label == label]
-        return (max(versions) + 1) if versions else 1
-
-    def has_label(self, label: str) -> bool:
-        return any(f.label == label for f in self.files.values())
-
 
 __all__ = [
     "SCHEMA_VERSION",

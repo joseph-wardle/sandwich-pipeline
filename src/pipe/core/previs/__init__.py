@@ -10,6 +10,7 @@ from .store import (
     manifest_path,
     mutate_manifest,
     playblasts_dir,
+    workspace_files,
 )
 
 __all__ = [
@@ -23,4 +24,5 @@ __all__ = [
     "mutate_manifest",
     "naming",
     "playblasts_dir",
+    "workspace_files",
 ]

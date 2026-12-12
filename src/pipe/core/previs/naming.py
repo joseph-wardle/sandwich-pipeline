@@ -1,4 +1,4 @@
-"""File naming for a previs sequence: `<letter>_<label>_v###.mb` for a workspace file."""
+"""File naming for a previs sequence: `<letter>_<label>.###.mb` for a workspace file."""
 
 from __future__ import annotations
 
@@ -9,6 +9,10 @@ from pipe.core.shotgrid.paths import is_previs_shot_code
 WORKSPACE_SUFFIX = ".mb"
 VERSION_PAD = 3
 _VERSION_PREFIX = "v"
+
+_WORKSPACE_RE = re.compile(
+    rf"^[A-Z]_(?P<label>[a-z0-9_]+)\.(?P<version>\d+){re.escape(WORKSPACE_SUFFIX)}$"
+)
 
 # A label is normalized by replacing any run of non-alphanumeric
 # characters (spaces, separators, punctuation) with an underscore.
@@ -46,9 +50,17 @@ def version_token(version: int) -> str:
 
 
 def workspace_filename(sequence_code: str, label: str, version: int) -> str:
-    """Build `<letter>_<label>_v###.mb`."""
+    """Build `<letter>_<label>.###.mb`."""
     letter = sequence_letter(sequence_code)
-    return f"{letter}_{label}_{version_token(version)}{WORKSPACE_SUFFIX}"
+    return f"{letter}_{label}.{version:0{VERSION_PAD}d}{WORKSPACE_SUFFIX}"
+
+
+def parse_workspace_filename(filename: str) -> tuple[str, int] | None:
+    """The `(label, version)` a workspace filename names, or None if it names none."""
+    match = _WORKSPACE_RE.match(filename)
+    if match is None:
+        return None
+    return match.group("label"), int(match.group("version"))
 
 
 __all__ = [
@@ -56,6 +68,7 @@ __all__ = [
     "VERSION_PAD",
     "sequence_letter",
     "normalize_label",
+    "parse_workspace_filename",
     "version_token",
     "workspace_filename",
 ]

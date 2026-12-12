@@ -1,5 +1,7 @@
 """Previs workspace-file operations: create a file, migrate a legacy one, branch one.
 
+The next version of a file is Maya's File > Increment & Save; nothing here makes one.
+
 Problems an artist can fix are raised as PrevisFileError.
 """
 
@@ -11,17 +13,18 @@ from typing import TYPE_CHECKING
 
 import maya.cmds as mc
 
-from pipe.core.previs import load_manifest, mutate_manifest, naming
+from pipe.core.previs import mutate_manifest, naming, workspace_files
 from pipe.core.shotgrid import is_previs_shot_code
 from pipe.core.util.paths import get_previs_path
 
 from . import state
+from .state import PrevisState
 
 if TYPE_CHECKING:
     from pipe.core.shotgrid import SGEntity
 
     from .file_manager import MPrevisFileManager
-    from pipe.core.previs.model import FileRecord, SequenceManifest
+    from pipe.core.previs.model import SequenceManifest
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +48,7 @@ def new_file(manager: MPrevisFileManager, entity: SGEntity, label: str) -> str:
     """Create a fresh workspace file at v001 of a new label stream; return its name."""
     sequence = entity.code or ""
     canonical, filename, path = _claim_first_version(
-        sequence, label, "Open it, or branch it to keep going."
+        sequence, label, "Open it and use File > Increment & Save to keep going."
     )
 
     # Scene first, manifest second: if the Maya build fails, no phantom lineage
@@ -107,43 +110,39 @@ def migrate_legacy(
 def _claim_first_version(
     sequence: str, label: str, advice: str
 ) -> tuple[str, str, Path]:
-    """The label, filename, and path a new file's v001 takes, if they are free."""
+    """The label, filename, and path a new label's v001 takes, if the label is free."""
     canonical = _normalized_label(label)
-    if load_manifest(sequence).has_label(canonical):
+    if _label_on_disk(sequence, canonical):
         raise PrevisFileError(
             f"A {canonical!r} file already exists in this sequence. {advice}"
         )
     filename = naming.workspace_filename(sequence, canonical, _FIRST_VERSION)
-    path = get_previs_path() / sequence / filename
-    if path.exists():
-        raise PrevisFileError(
-            f"{filename} is already on disk in this sequence, but the manifest "
-            f"does not list it. {advice}"
-        )
-    return canonical, filename, path
+    return canonical, filename, get_previs_path() / sequence / filename
 
 
-def branch_current(note: str = "", *, new_label: str | None = None) -> str:
-    """Checkpoint the open workspace as the next version, recording its parent.
+def _label_on_disk(sequence: str, label: str) -> bool:
+    return any(
+        (parsed := naming.parse_workspace_filename(name)) is not None
+        and parsed[0] == label
+        for name in workspace_files(sequence)
+    )
 
-    Saves the current file first (so the parent on disk reflects the latest work),
-    then Save-As to the next version. Returns the new filename.
+
+def branch_current(new_label: str, note: str = "") -> str:
+    """Save the open workspace, then Save-As it as v001 of a new label.
+
+    Saves the current file first, so the parent on disk holds the latest work.
+    Returns the new filename.
     """
     current = _require_open_scene()
-    current_filename = current.name
     sequence = _require_sequence_code()
-
-    manifest = load_manifest(sequence)
-    record = manifest.file_record(current_filename)
-    label = _branch_label(new_label, record)
-    version = manifest.next_version(label)
-
-    new_filename = naming.workspace_filename(sequence, label, version)
-    new_path = current.parent / new_filename
+    label, new_filename, new_path = _claim_first_version(
+        sequence, new_label, "Pick another label."
+    )
     # The branch is a copy of the open scene, so it starts with the same shots.
-    # Membership is re-synced on the next save; seed it now so the manifest is
-    # truthful the moment the branch exists.
-    parent_codes = list(record.shot_codes) if record is not None else []
+    codes = [
+        shot.code for shot in (state.read_state() or PrevisState()).shots if shot.code
+    ]
 
     _save_current_then_branch(new_path)
 
@@ -151,20 +150,15 @@ def branch_current(note: str = "", *, new_label: str | None = None) -> str:
         m.register_file(
             new_filename,
             label,
-            version,
-            current_filename,
+            _FIRST_VERSION,
+            current.name,
             note=note,
             created_at=state.utcnow_iso(),
         )
-        m.set_membership(new_filename, parent_codes)
+        m.set_membership(new_filename, codes)
 
     mutate_manifest(sequence, _register)
-    log.info(
-        "Branched %s -> %s in sequence %s.",
-        current_filename,
-        new_filename,
-        sequence,
-    )
+    log.info("Branched %s -> %s in sequence %s.", current.name, new_filename, sequence)
     return new_filename
 
 
@@ -184,22 +178,6 @@ def _normalized_label(label: str) -> str:
         return naming.normalize_label(label)
     except ValueError as exc:
         raise PrevisFileError(str(exc)) from exc
-
-
-def _branch_label(new_label: str | None, record: FileRecord | None) -> str:
-    """The label the branch belongs to: new_label if given, else the parent's.
-
-    With no parent record and no new_label the parent's stream is unknown, so the
-    artist must name one rather than let the branch guess silently.
-    """
-    if new_label is not None:
-        return _normalized_label(new_label)
-    if record is not None:
-        return record.label
-    raise PrevisFileError(
-        "This file is not a tracked previs workspace, so its version stream is "
-        "unknown. Give the branch a label to start a new stream."
-    )
 
 
 def _require_open_scene() -> Path:
