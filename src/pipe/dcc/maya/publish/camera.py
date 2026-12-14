@@ -66,6 +66,17 @@ def _has_shot_aspect(camera: str) -> bool:
     return abs(width / height - _SHOT_ASPECT) < _ASPECT_TOLERANCE
 
 
+def _key_range(camera: str) -> tuple[float, float] | None:
+    """The first and last key on the camera or anything it hangs from, such as a
+    camera rig's controls. None for a camera that isn't keyed."""
+    transform = mc.listRelatives(camera, parent=True, fullPath=True)[0]
+    parts = transform.split("|")
+    lineage = [camera] + ["|".join(parts[:i]) for i in range(2, len(parts) + 1)]
+    # The stubs type a query's result as a scalar; it is a list of key times.
+    times = cast(list[float], mc.keyframe(*lineage, query=True, timeChange=True) or [])
+    return (min(times), max(times)) if times else None
+
+
 class PublishCameraDialog(FilteredListDialog):
     _camera: QComboBox
     rows: PublishRows
@@ -136,8 +147,11 @@ class CameraPublisher(VersionPublisher):
         camera = dialog.camera()
         if not _has_shot_aspect(camera) and not self._confirm_off_aspect(camera):
             return False
+        target = dialog.target()
+        if not self._confirm_keys_in_range(camera, cast(Shot, target.entity)):
+            return False
 
-        self._target = dialog.target()
+        self._target = target
         self._choice = dialog.rows.choice()
         mc.select(camera, replace=True)
         return True
@@ -153,6 +167,30 @@ class CameraPublisher(VersionPublisher):
                 "so its viewport frame won't match the final image. "
                 "Publish this camera anyway?",
                 "Camera Is Not 16:9",
+                has_cancel_button=True,
+                ok_name="Publish Anyway",
+                cancel_name="Cancel",
+            ).exec_()
+        )
+
+    def _confirm_keys_in_range(self, camera: str, shot: Shot) -> bool:
+        # A previs scene keeps its shots on its own timeline, so a camera
+        # published from one is sampled where it has no keys and every publish
+        # bakes the same held pose, whatever the artist changed (#350).
+        keys = _key_range(camera)
+        timeline = Timeline.from_shot(shot)
+        if keys is None or (keys[1] >= timeline.start and keys[0] <= timeline.end):
+            return True
+        first, last = keys
+        return bool(
+            MessageDialogCustomButtons(
+                self._window,
+                f"{camera} is keyed on frames {first:g}-{last:g}, but {shot.code} "
+                f"publishes frames {timeline.start}-{timeline.end}, so the published "
+                "camera would hold one still pose and ignore its animation.\n\n"
+                "This usually means the scene isn't the shot's RLO scene. "
+                "Publish this camera anyway?",
+                "Camera Not Keyed in Shot",
                 has_cancel_button=True,
                 ok_name="Publish Anyway",
                 cancel_name="Cancel",
