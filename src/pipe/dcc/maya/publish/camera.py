@@ -21,6 +21,7 @@ from pipe.core.ui import (
     PublishRows,
 )
 from pipe.dcc.maya.playblast import PrevisPlayblastDialog
+from pipe.dcc.maya.previs.state import read_state
 
 from .usdchaser import ExportChaser, ExportChaserMode
 from .version import VersionPublisher
@@ -64,6 +65,24 @@ def _film_back_mm(camera: str) -> tuple[float, float]:
 def _has_shot_aspect(camera: str) -> bool:
     width, height = _film_back_mm(camera)
     return abs(width / height - _SHOT_ASPECT) < _ASPECT_TOLERANCE
+
+
+def _key_range(camera: str) -> tuple[float, float] | None:
+    """The first and last key on the camera or anything it hangs from, such as a
+    camera rig's controls. None for a camera that isn't keyed."""
+    transform = mc.listRelatives(camera, parent=True, fullPath=True)[0]
+    parts = transform.split("|")
+    lineage = [camera] + ["|".join(parts[:i]) for i in range(2, len(parts) + 1)]
+    # The stubs type a query's result as a scalar; it is a list of key times.
+    times = cast(list[float], mc.keyframe(*lineage, query=True, timeChange=True) or [])
+    return (min(times), max(times)) if times else None
+
+
+def _unused_namespace(base: str) -> str:
+    name, n = base, 1
+    while mc.namespace(exists=f":{name}"):
+        name, n = f"{base}{n}", n + 1
+    return name
 
 
 class PublishCameraDialog(FilteredListDialog):
@@ -119,6 +138,7 @@ class PublishCameraDialog(FilteredListDialog):
 
 class CameraPublisher(VersionPublisher):
     _PUBLISH_KIND = "camera"
+    _renamed: str | None = None
 
     def _choose(self) -> bool:
         if not _publishable_cameras():
@@ -136,11 +156,34 @@ class CameraPublisher(VersionPublisher):
         camera = dialog.camera()
         if not _has_shot_aspect(camera) and not self._confirm_off_aspect(camera):
             return False
+        target = dialog.target()
+        if not self._confirm_keys_in_range(camera, cast(Shot, target.entity)):
+            return False
 
-        self._target = dialog.target()
+        self._target = target
         self._choice = dialog.rows.choice()
-        mc.select(camera, replace=True)
+        mc.select(
+            self._make_official(camera, cast(str, target.entity.code)), replace=True
+        )
         return True
+
+    def _make_official(self, camera: str, code: str) -> str:
+        """Move the camera into the shot's namespace."""
+        namespace = camera.rsplit("|", 1)[-1].rpartition(":")[0]
+        if namespace in ("", code) or ":" in namespace or read_state() is not None:
+            return camera
+        uuid = mc.ls(camera, uuid=True)[0]
+        lines = [f"{namespace} is now {code}, the shot's camera in this scene."]
+        if mc.namespace(exists=f":{code}"):
+            old = _unused_namespace(f"{code}_old")
+            mc.namespace(rename=(code, old))
+            lines.append(f"The camera that was {code} is now {old}.")
+        mc.namespace(rename=(namespace, code))
+        self._renamed = " ".join(lines)
+        return mc.ls(uuid)[0]
+
+    def _warnings(self) -> list[str]:
+        return [self._renamed] if self._renamed else []
 
     def _confirm_off_aspect(self, camera: str) -> bool:
         width, height = _film_back_mm(camera)
@@ -153,6 +196,30 @@ class CameraPublisher(VersionPublisher):
                 "so its viewport frame won't match the final image. "
                 "Publish this camera anyway?",
                 "Camera Is Not 16:9",
+                has_cancel_button=True,
+                ok_name="Publish Anyway",
+                cancel_name="Cancel",
+            ).exec_()
+        )
+
+    def _confirm_keys_in_range(self, camera: str, shot: Shot) -> bool:
+        # A previs scene keeps its shots on its own timeline, so a camera
+        # published from one is sampled where it has no keys and every publish
+        # bakes the same held pose, whatever the artist changed (#350).
+        keys = _key_range(camera)
+        timeline = Timeline.from_shot(shot)
+        if keys is None or (keys[1] >= timeline.start and keys[0] <= timeline.end):
+            return True
+        first, last = keys
+        return bool(
+            MessageDialogCustomButtons(
+                self._window,
+                f"{camera} is keyed on frames {first:g}-{last:g}, but {shot.code} "
+                f"publishes frames {timeline.start}-{timeline.end}, so the published "
+                "camera would hold one still pose and ignore its animation.\n\n"
+                "This usually means the scene isn't the shot's RLO scene. "
+                "Publish this camera anyway?",
+                "Camera Not Keyed in Shot",
                 has_cancel_button=True,
                 ok_name="Publish Anyway",
                 cancel_name="Cancel",
