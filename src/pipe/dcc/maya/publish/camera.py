@@ -21,6 +21,7 @@ from pipe.core.ui import (
     PublishRows,
 )
 from pipe.dcc.maya.playblast import PrevisPlayblastDialog
+from pipe.dcc.maya.previs.state import read_state
 
 from .usdchaser import ExportChaser, ExportChaserMode
 from .version import VersionPublisher
@@ -77,6 +78,13 @@ def _key_range(camera: str) -> tuple[float, float] | None:
     return (min(times), max(times)) if times else None
 
 
+def _unused_namespace(base: str) -> str:
+    name, n = base, 1
+    while mc.namespace(exists=f":{name}"):
+        name, n = f"{base}{n}", n + 1
+    return name
+
+
 class PublishCameraDialog(FilteredListDialog):
     _camera: QComboBox
     rows: PublishRows
@@ -130,6 +138,7 @@ class PublishCameraDialog(FilteredListDialog):
 
 class CameraPublisher(VersionPublisher):
     _PUBLISH_KIND = "camera"
+    _renamed: str | None = None
 
     def _choose(self) -> bool:
         if not _publishable_cameras():
@@ -153,8 +162,28 @@ class CameraPublisher(VersionPublisher):
 
         self._target = target
         self._choice = dialog.rows.choice()
-        mc.select(camera, replace=True)
+        mc.select(
+            self._make_official(camera, cast(str, target.entity.code)), replace=True
+        )
         return True
+
+    def _make_official(self, camera: str, code: str) -> str:
+        """Move the camera into the shot's namespace."""
+        namespace = camera.rsplit("|", 1)[-1].rpartition(":")[0]
+        if namespace in ("", code) or ":" in namespace or read_state() is not None:
+            return camera
+        uuid = mc.ls(camera, uuid=True)[0]
+        lines = [f"{namespace} is now {code}, the shot's camera in this scene."]
+        if mc.namespace(exists=f":{code}"):
+            old = _unused_namespace(f"{code}_old")
+            mc.namespace(rename=(code, old))
+            lines.append(f"The camera that was {code} is now {old}.")
+        mc.namespace(rename=(namespace, code))
+        self._renamed = " ".join(lines)
+        return mc.ls(uuid)[0]
+
+    def _warnings(self) -> list[str]:
+        return [self._renamed] if self._renamed else []
 
     def _confirm_off_aspect(self, camera: str) -> bool:
         width, height = _film_back_mm(camera)
