@@ -228,7 +228,7 @@ def _flipbook_rop(run: wedges.Run) -> hou.RopNode | None:
     if drawn is None:
         return None
     # hou.node may return None, but /out is always there.
-    rop = hou.node("/out").createNode("flipbook")  # ty: ignore[unresolved-attribute]
+    rop = hou.node("/out").createNode("flipbook")  # ty: ignore[missing-union-attribute]
     rop.setParms(
         {
             "opsource": LOP_SOURCE,
@@ -240,7 +240,7 @@ def _flipbook_rop(run: wedges.Run) -> hou.RopNode | None:
         }
     )
     # createNode is typed as returning any node; this one is a ROP.
-    return rop  # ty: ignore[invalid-return-type]
+    return rop  # ty: ignore[invalid-explicit-return]
 
 
 def _drawn(run: wedges.Run) -> hou.LopNode | None:
@@ -296,14 +296,14 @@ def _cache_only(publish: hou.LopNode, node: str) -> hou.LopNode:
         merge.setInput(1, fetch)
         merge.setParms({"mergestyle": "separatelayers"})
         # createNode is typed as returning any node; this one is a LOP.
-        return merge  # ty: ignore[invalid-return-type]
+        return merge  # ty: ignore[invalid-explicit-return]
     # SOP Import draws the geometry where the SOP has it, without any transform
     # of the object around it. Sims are made in world space.
     geometry = stage.createNode("sopimport")
     geometry.setInput(0, camera)
     geometry.setParms({"soppath": node})
     # createNode is typed as returning any node; this one is a LOP.
-    return geometry  # ty: ignore[invalid-return-type]
+    return geometry  # ty: ignore[invalid-explicit-return]
 
 
 def prepare(run: wedges.Run, wedge: wedges.Wedge) -> int:
@@ -365,7 +365,7 @@ def prepare(run: wedges.Run, wedge: wedges.Wedge) -> int:
 def _set(node: hou.Node, values: dict[str, str | int | float]) -> None:
     """Set parms whose defaults are expressions, which setParms alone would keep."""
     for name in values:
-        node.parm(name).deleteAllKeyframes()  # ty: ignore[unresolved-attribute]
+        node.parm(name).deleteAllKeyframes()  # ty: ignore[missing-union-attribute]
     node.setParms(values)
 
 

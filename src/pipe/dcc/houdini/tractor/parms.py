@@ -30,7 +30,9 @@ def toggled(node: hou.Node, name: str) -> str:
 
 
 def frames(configure: hou.LopNode) -> list[int]:
-    trange = configure.parm("trange").evalAsString()  # ty: ignore[unresolved-attribute]
+    trange = configure.parm(
+        "trange"
+    ).evalAsString()  # ty: ignore [missing-union-attribute]
     if trange == "off":
         return [int(hou.frame())]
     if trange == "stage":
@@ -75,7 +77,7 @@ def resolution(configure: hou.Node) -> tuple[int, int]:
     if configure.evalParm(RESOLUTION) != SCALE:
         x, y = configure.evalParmTuple("res_user")
         return int(x), int(y)
-    stage = configure.inputs()[0].stage()  # ty: ignore[unresolved-attribute]
+    stage = configure.inputs()[0].stage()  # ty: ignore[missing-attribute]
     settings = paths.rendered_settings(stage, toggled(configure, SETTINGS))
     x, y = paths.resolution(settings, paths.products(settings))
     scale = int(configure.evalParm("res_scale")) / 100

@@ -80,12 +80,12 @@ def _rop(path: str) -> hou.RopNode:
     if node is None or not caches.is_file_cache(node):
         raise SystemExit(f"{path} is not a File Cache node in the snapshot.")
     # Every File Cache holds this ROP; hou types the child as any node.
-    return node.node(caches.ROP)  # ty: ignore[invalid-return-type]
+    return node.node(caches.ROP)  # ty: ignore[invalid-explicit-return]
 
 
 def _parm(rop: hou.RopNode, name: str) -> hou.Parm:
     # The stock ROP always has the parms this module reads.
-    return rop.parm(name)  # ty: ignore[invalid-return-type]
+    return rop.parm(name)  # ty: ignore[invalid-explicit-return]
 
 
 def _frames(rop: hou.RopNode, start: float, end: float) -> list[float]:

@@ -28,7 +28,7 @@ def _holder(node: hou.Node, name: str) -> hou.Parm | None:
     Output Folder and Last Job, which are set where they live.
     """
     # Every Configure has the folder parms.
-    parm = node.parm(name).getReferencedParm()  # ty: ignore[unresolved-attribute]
+    parm = node.parm(name).getReferencedParm()  # ty: ignore [missing-union-attribute]
     held = parm.node()
     if held.isInsideLockedHDA() and not held.isEditableInsideLockedHDA():
         return None

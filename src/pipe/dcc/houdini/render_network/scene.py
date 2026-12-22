@@ -97,7 +97,7 @@ def open_scene(shot: Shot, hip: Path) -> RenderScene:
     network = _create_network(anchor)
     if seed:
         # Houdini 20 added it, after the stubs.
-        network.setParmsFromData(seed)  # ty: ignore[unresolved-attribute]
+        network.setParmsFromData(seed)  # ty: ignore[missing-attribute]
     return RenderScene(hip, network, existed, _modified(hip), seeded_from, notes)
 
 
@@ -384,7 +384,7 @@ def _lighting_seed(shot: Shot) -> tuple[dict[str, Any] | None, str]:
         if not candidates:
             return None, ""
         source = candidates[0]
-        data = source.parmsAsData()  # ty: ignore[unresolved-attribute]
+        data = source.parmsAsData()  # ty: ignore[missing-attribute]
         return data, f"{hip} ({source.name()})"
     # A lighting hip that won't load only costs the artist a fresh start.
     except Exception:

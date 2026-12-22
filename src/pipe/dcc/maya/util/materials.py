@@ -89,10 +89,9 @@ def shading_groups(nodes: Iterable[str]) -> set[str]:
     descendants = cast(
         list[str] | None, mc.listRelatives(*nodes, allDescendents=True, fullPath=True)
     )
-    meshes = cast(
-        list[str],
+    meshes = (
         mc.ls(*nodes, *(descendants or []), type="mesh", noIntermediate=True, long=True)
-        or [],
+        or []
     )
     if not meshes:
         return set()

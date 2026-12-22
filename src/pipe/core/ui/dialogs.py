@@ -60,7 +60,7 @@ class DialogButtons(ButtonPair):
 
     def _init_buttons(
         self, has_cancel_button: bool, *args: object
-    ) -> None:  # ty:ignore[invalid-method-override]
+    ) -> None:  # ty:ignore[incompatible-method-override]
         super_init_buttons = cast(Any, super(DialogButtons, self)._init_buttons)
         super_init_buttons(has_cancel_button, *args)
 
@@ -253,7 +253,9 @@ class DialogFilteredList:
     def _filter_items(self) -> None:
         filter_text = self._filter_field.text().lower()
         tokens = re.findall(r"\d+|[^\d\s]+", filter_text)
-        pattern = re.compile(".*".join(["", *map(re.escape, tokens), ""]))
+        pattern = re.compile(
+            ".*".join(["", *(re.escape(token) for token in tokens), ""])
+        )
         filtering = bool(filter_text.strip())
         tree = self._list_widget
 

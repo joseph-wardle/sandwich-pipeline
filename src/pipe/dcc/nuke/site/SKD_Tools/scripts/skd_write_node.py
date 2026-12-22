@@ -622,7 +622,7 @@ def main():
         groupNode["name"].setValue(final_name)
 
         # Enter the group to build its internal node graph.input
-        groupNode.begin()  # ty:ignore[unresolved-attribute]
+        groupNode.begin()  # ty:ignore[missing-attribute]
 
         # input_node
         input_node = nuke.createNode("Input")
@@ -662,7 +662,7 @@ def main():
 
         for n in nuke.allNodes():
             n.hideControlPanel()
-        groupNode.end()  # ty:ignore[unresolved-attribute]
+        groupNode.end()  # ty:ignore[missing-attribute]
 
         groupNode.setSelected(True)
 
