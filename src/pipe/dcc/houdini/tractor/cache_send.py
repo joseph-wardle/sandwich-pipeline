@@ -141,7 +141,7 @@ def _write_loading(scene: Path, sent: list[hou.Node]) -> None:
     ]
     # Keyframes and expressions included. The stubs leave out asData and
     # setFromData.
-    kept = [parm.asData() for parm in parms]  # ty: ignore[unresolved-attribute]
+    kept = [parm.asData() for parm in parms]  # ty: ignore[missing-attribute]
     # Out of the undo list, since the live scene ends up as it was.
     with hou.undos.disabler():
         _load_from_disk(sent)
@@ -149,7 +149,7 @@ def _write_loading(scene: Path, sent: list[hou.Node]) -> None:
             snapshot.write(scene)
         finally:
             for parm, data in zip(parms, kept, strict=True):
-                parm.setFromData(data)  # ty: ignore[unresolved-attribute]
+                parm.setFromData(data)  # ty: ignore[missing-attribute]
 
 
 def _load_from_disk(sent: list[hou.Node]) -> None:

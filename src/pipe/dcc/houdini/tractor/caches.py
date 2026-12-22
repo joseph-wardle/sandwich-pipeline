@@ -132,7 +132,7 @@ def _feeds(node: hou.Node, enter: bool, start: hou.Node) -> list[tuple[hou.Node,
 
 def _id(node: hou.Node) -> int:
     # The stubs say sessionId() returns None. It returns the node's id.
-    return node.sessionId()  # ty: ignore[invalid-return-type]
+    return node.sessionId()  # ty: ignore[invalid-explicit-return]
 
 
 def _within(node: hou.Node, network: hou.Node) -> bool:

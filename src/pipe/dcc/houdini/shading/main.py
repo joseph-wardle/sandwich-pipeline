@@ -214,7 +214,7 @@ class MaterialGraphBuilder:
             (position[0], position[1]),
         )
         # The HDA's Material Library collects material-flagged children (matflag1).
-        builder.setMaterialFlag(True)  # ty:ignore[unresolved-attribute]
+        builder.setMaterialFlag(True)  # ty:ignore[missing-attribute]
         builder.setUserData("wirestyle", "rounded")
         output = self._material_output(builder)
 

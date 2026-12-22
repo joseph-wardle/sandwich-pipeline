@@ -129,19 +129,21 @@ class _ParmField(QtWidgets.QLineEdit):
 
     # Qt's stubs name the event `arg__1`, hence the override ignores. hou.qt
     # is Houdini's own Python, which the hou stubs leave out.
-    def dragEnterEvent(
-        self, event: QtGui.QDragEnterEvent
-    ) -> None:  # ty: ignore[invalid-method-override]
-        kind = hou.qt.mimeType.parmPath  # ty: ignore[unresolved-attribute]
+    def dragEnterEvent(  # ty: ignore[lost-keyword-for-regular-parameter]
+        self,
+        event: QtGui.QDragEnterEvent,
+    ) -> None:
+        kind = hou.qt.mimeType.parmPath  # ty: ignore[missing-attribute]
         if event.mimeData().hasFormat(kind):
             event.acceptProposedAction()
         else:
             super().dragEnterEvent(event)
 
-    def dropEvent(
-        self, event: QtGui.QDropEvent
-    ) -> None:  # ty: ignore[invalid-method-override]
-        kind = hou.qt.mimeType.parmPath  # ty: ignore[unresolved-attribute]
+    def dropEvent(  # ty: ignore[lost-keyword-for-regular-parameter]
+        self,
+        event: QtGui.QDropEvent,
+    ) -> None:
+        kind = hou.qt.mimeType.parmPath  # ty: ignore[missing-attribute]
         data = event.mimeData().data(kind)
         if data.isEmpty():
             super().dropEvent(event)
@@ -252,7 +254,7 @@ class _WedgeDialog(QtWidgets.QDialog, DialogButtons):
 
     def _add_row(self, path: str, values: str) -> None:
         parm = _ParmField(path)
-        chooser = hou.qt.ParmChooserButton()  # ty: ignore[unresolved-attribute]
+        chooser = hou.qt.ParmChooserButton()  # ty: ignore[missing-attribute]
         chooser.parmSelected.connect(lambda chosen: _choose(parm, chosen))
         value_field = QtWidgets.QLineEdit(values)
         value_field.setPlaceholderText("Values, like 0.5 1 2")

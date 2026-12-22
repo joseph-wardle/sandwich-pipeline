@@ -160,9 +160,9 @@ def render_layer(run: Run, name: str) -> commands.Layer:
     # What a new Configure renders with, as the blade's Configure does: the
     # show's XPU CPU. The Tractor HDAs load with the pipeline, on blades too.
     configure = hou.lopNodeTypeCategory().nodeType(TRACTOR_CONFIGURE)
-    template = configure.parmTemplateGroup()  # ty: ignore[unresolved-attribute]
+    template = configure.parmTemplateGroup()  # ty: ignore[missing-union-attribute]
     renderer_parm = template.find(parms.RENDERER)
-    renderer = renderer_parm.defaultValue()[0]  # ty: ignore[unresolved-attribute]
+    renderer = renderer_parm.defaultValue()[0]  # ty: ignore[missing-attribute]
     return commands.Layer(
         name,
         folder,
@@ -198,7 +198,9 @@ def redirect(node: hou.Node, folder: Path, index: int) -> None:
         return
     # Unexpanded, so the name keeps its $OS and $F. node.parm may return None,
     # but every File Cache has a file parm.
-    file = node.parm(caches.FILE).unexpandedString()  # ty: ignore[unresolved-attribute]
+    file = node.parm(
+        caches.FILE
+    ).unexpandedString()  # ty: ignore[missing-union-attribute]
     node.setParms({caches.FILE: str(folder / PurePosixPath(file).name)})
 
 

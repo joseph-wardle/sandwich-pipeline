@@ -73,7 +73,7 @@ def strip_buttons(node: hou.Node) -> None:
     for name, *_ in BUTTONS:
         if parm := node.parmTuple(name):
             # The stubs, made for Houdini 19.5, leave this method out.
-            node.removeSpareParmTuple(parm)  # ty: ignore[unresolved-attribute]
+            node.removeSpareParmTuple(parm)  # ty: ignore[missing-attribute]
     # Removing the buttons leaves the layout's folders behind as spares, which
     # warn on the next load. An artist's own edit to the layout, even one with
     # no spare parm such as a hidden parm, is saved by those spares.
@@ -96,7 +96,7 @@ def _layout(
             folder = template.clone()
             folder.setName(FOLDER)
             # The stubs type clone() as returning a plain ParmTemplate.
-            folder.setParmTemplates(())  # ty: ignore[unresolved-attribute]
+            folder.setParmTemplates(())  # ty: ignore[missing-attribute]
             found.append(folder)
             inner = template.folderType() == hou.folderType.MultiparmBlock
             found.extend(_layout(template.parmTemplates(), multiparm or inner))
@@ -122,5 +122,5 @@ def on_save(event: hou.hipFileEventType) -> None:
         for name in FILE_CACHES:
             # nodeType is None for a type not installed; both ship with Houdini.
             node_type = hou.nodeType(name)
-            for node in node_type.instances():  # ty: ignore[unresolved-attribute]
+            for node in node_type.instances():  # ty: ignore [missing-union-attribute]
                 change(node)

@@ -301,7 +301,7 @@ def _value(parm: hou.Parm, token: str) -> wedges.Value:
                 return token
             # An int parm holds the item's index, unless its menu's tokens are
             # the values. The base ParmTemplate doesn't declare this method.
-            use_token = template.menuUseToken()  # ty: ignore[unresolved-attribute]
+            use_token = template.menuUseToken()  # ty: ignore[missing-attribute]
             return int(token) if use_token else menu.index(token)
         if kind == hou.parmTemplateType.Float:
             return float(token)
@@ -327,7 +327,7 @@ def _menu(parm: hou.Parm) -> tuple[str, ...]:
     if template.type() not in _MENUS:
         return ()
     # The base ParmTemplate doesn't declare what these subtypes have.
-    return tuple(template.menuItems())  # ty: ignore[unresolved-attribute]
+    return tuple(template.menuItems())  # ty: ignore[missing-attribute]
 
 
 _MENUS = (

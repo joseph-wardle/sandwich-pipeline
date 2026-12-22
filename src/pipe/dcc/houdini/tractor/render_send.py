@@ -19,8 +19,8 @@ import hou
 import tractor.api.author as author
 from pxr import Sdf, Tf, Usd, UsdRender
 
-from pipe.core.playblast.presets import FFmpegPreset
 from pipe.core import tractor
+from pipe.core.playblast.presets import FFmpegPreset
 from pipe.core.publish import current_version, loaded_version, pin, version_name
 from pipe.core.render import RENDER_USD
 from pipe.dcc.houdini.tractor import (
@@ -330,9 +330,9 @@ def _write_render_usd(configure: hou.Node, output: hou.Node) -> None:
         configure.setParms({"rop_lop": output.path()})
     # Configure's contents always hold this ROP and its button.
     rop = configure.node("usd_rop")
-    rop.parm("execute").pressButton()  # ty: ignore[unresolved-attribute]
+    rop.parm("execute").pressButton()  # ty: ignore [missing-union-attribute]
     # A failed write shows in errors(); the button doesn't raise.
-    if errors := rop.errors():  # ty: ignore[unresolved-attribute]
+    if errors := rop.errors():  # ty: ignore [missing-union-attribute]
         raise SendRefused(
             f"{configure.path()} could not write render.usd:\n\n" + "\n".join(errors)
         )

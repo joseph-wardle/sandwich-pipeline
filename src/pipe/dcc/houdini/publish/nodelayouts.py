@@ -916,7 +916,7 @@ def _geometry_nodes(parent: hou.Node) -> list[hou.Node]:
 
 def _set_node_bypass(node: hou.Node, enabled: bool) -> None:
     try:
-        node.bypass(enabled)  # ty:ignore[unresolved-attribute]
+        node.bypass(enabled)  # ty:ignore[missing-attribute]
         return
     except Exception:
         pass
